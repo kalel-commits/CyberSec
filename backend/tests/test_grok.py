@@ -46,7 +46,7 @@ def test_grok_network_error(monkeypatch):
 
 
 def test_grok_requires_key(monkeypatch):
-    monkeypatch.setattr(providers, "settings", type("S", (), {"xai_api_key": ""})())
+    monkeypatch.setattr(providers, "settings", type("S", (), {"xai_api_key": "", "grok_model": "m", "xai_base_url": "u"})())
     with pytest.raises(LLMError):
         GrokProvider()
 
@@ -61,3 +61,33 @@ def test_dotenv_parsing(tmp_path, monkeypatch):
     import os
     assert os.environ["A_TL"] == "ollama" and os.environ["B_TL"] == "has # hash" and os.environ["C_TL"] == ""
     assert "D_TL" not in os.environ
+
+
+def test_groq_falls_back_to_json_mode(monkeypatch):
+    calls = []
+
+    def fake_post(url, json, timeout, headers):
+        calls.append(json["response_format"]["type"])
+        if json["response_format"]["type"] == "json_schema":
+            return FakeResponse(400, {"error": {"message": "response_format json_schema not supported"}})
+        return FakeResponse(200, {"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]})
+
+    monkeypatch.setattr(providers.httpx, "post", fake_post)
+    p = providers.GroqProvider(api_key="k", model="some/model")
+    assert p.generate("s", "u", {}) == "{}" and calls == ["json_schema", "json_object"]
+    assert p.base_url == "https://api.groq.com/openai/v1"
+
+
+def test_rate_limit_retried_once_when_server_gives_short_wait(monkeypatch):
+    replies = [FakeResponse(429, {"error": "rate"}), FakeResponse(200, {"choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]})]
+    replies[0].headers = {"retry-after": "0"}
+    monkeypatch.setattr(providers.httpx, "post", lambda *a, **k: replies.pop(0))
+    assert providers.GroqProvider(api_key="k", model="m").generate("s", "u", {}) == "{}"
+
+
+def test_rate_limit_not_retried_when_wait_is_long(monkeypatch):
+    r = FakeResponse(429, {"error": "rate"})
+    r.headers = {"retry-after": "120"}
+    monkeypatch.setattr(providers.httpx, "post", lambda *a, **k: r)
+    with pytest.raises(LLMError):
+        providers.GroqProvider(api_key="k", model="m").generate("s", "u", {})

@@ -1,6 +1,7 @@
 """LLM providers. Each returns raw JSON text; guard.output validates it."""
 from __future__ import annotations
 
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -93,20 +94,37 @@ class AnthropicProvider:
         return text
 
 
-class GrokProvider:
-    """xAI Grok through its chat-completions endpoint with JSON-schema output."""
-    name = "grok"
+class OpenAICompatibleProvider:
+    """Any chat-completions API in the OpenAI format (xAI Grok, Groq, ...), asked for JSON-schema output.
 
-    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None):
-        self.api_key = api_key or settings.xai_api_key
-        if not self.api_key:
-            raise LLMError("XAI_API_KEY is not set")
-        self.model = model or settings.grok_model
-        self.base_url = (base_url or settings.xai_base_url).rstrip("/")
+    If a model rejects strict JSON-schema mode, the call is retried in plain JSON mode;
+    guard.output validates the schema either way.
+    """
+    name = "openai-compatible"
+    key_env = "API_KEY"
+
+    def __init__(self, api_key: str, model: str, base_url: str):
+        if not api_key:
+            raise LLMError(f"{self.key_env} is not set")
+        if not model:
+            raise LLMError(f"No model configured for {self.name}")
+        self.api_key, self.model, self.base_url = api_key, model, base_url.rstrip("/")
+
+    MAX_RETRY_WAIT_S = 10.0
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
-        return httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=settings.llm_timeout_s,
-                          headers={"Authorization": f"Bearer {self.api_key}"})
+        r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=settings.llm_timeout_s,
+                       headers={"Authorization": f"Bearer {self.api_key}"})
+        if r.status_code == 429:  # free tiers rate-limit per minute; wait once if the server says how long
+            try:
+                wait = float((getattr(r, "headers", None) or {}).get("retry-after", ""))
+            except ValueError:
+                wait = -1.0
+            if 0 <= wait <= self.MAX_RETRY_WAIT_S:
+                time.sleep(wait)
+                r = httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=settings.llm_timeout_s,
+                               headers={"Authorization": f"Bearer {self.api_key}"})
+        return r
 
     def generate(self, system: str, user: str, schema: dict[str, Any]) -> str:
         body: dict[str, Any] = {
@@ -119,17 +137,20 @@ class GrokProvider:
         }
         try:
             r = self._post(body)
+            if r.status_code == 400 and ("json_schema" in r.text or "response_format" in r.text):
+                body["response_format"] = {"type": "json_object"}
+                r = self._post(body)
             if r.status_code >= 400:
                 # Never echo the request (it carries the key); the error body is safe to show.
-                raise LLMError(f"Grok error {r.status_code}: {r.text[:200]}")
+                raise LLMError(f"{self.name} error {r.status_code}: {r.text[:200]}")
             choice = r.json()["choices"][0]
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
-            raise LLMError(f"Grok call failed: {type(exc).__name__}") from exc
+            raise LLMError(f"{self.name} call failed: {type(exc).__name__}") from exc
         if choice.get("finish_reason") == "length":
-            raise LLMError("Grok response was cut off (max_tokens)")
+            raise LLMError(f"{self.name} response was cut off (max_tokens)")
         content = (choice.get("message") or {}).get("content")
         if not content:
-            raise LLMError("Grok returned no content")
+            raise LLMError(f"{self.name} returned no content")
         return content
 
     def available(self) -> bool:
@@ -138,6 +159,22 @@ class GrokProvider:
             return r.status_code == 200 and any(m.get("id") == self.model for m in r.json().get("data", []))
         except (httpx.HTTPError, ValueError):
             return False
+
+
+class GrokProvider(OpenAICompatibleProvider):
+    """xAI Grok (api.x.ai)."""
+    name, key_env = "grok", "XAI_API_KEY"
+
+    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None):
+        super().__init__(api_key or settings.xai_api_key, model or settings.grok_model, base_url or settings.xai_base_url)
+
+
+class GroqProvider(OpenAICompatibleProvider):
+    """Groq (api.groq.com): fast hosted open models such as gpt-oss and Qwen."""
+    name, key_env = "groq", "GROQ_API_KEY"
+
+    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None):
+        super().__init__(api_key or settings.groq_api_key, model or settings.groq_model, base_url or settings.groq_base_url)
 
 
 def get_provider(name: str | None = None) -> Provider | None:
@@ -149,4 +186,6 @@ def get_provider(name: str | None = None) -> Provider | None:
         return AnthropicProvider()
     if name == "grok":
         return GrokProvider()
+    if name == "groq":
+        return GroqProvider()
     return None
