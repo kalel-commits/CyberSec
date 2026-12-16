@@ -1,0 +1,106 @@
+{
+  "generated_at": "2026-12-16T08:34:20+00:00",
+  "detection": {
+    "cases": 66,
+    "precision": 0.958,
+    "recall": 1.0,
+    "f1": 0.979,
+    "per_rule": {
+      "WEB-CMDI": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-DESERIALIZATION": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-LOG4SHELL": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-SCANNER": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-SECRET-IN-URL": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-SENSITIVE-FILE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-SQLI": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-SSRF": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-TRAVERSAL": {
+        "precision": 0.714,
+        "recall": 1.0,
+        "f1": 0.833
+      },
+      "WEB-WEBSHELL": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "WEB-XSS": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "mistakes": [
+      {
+        "path": "/ping?ip=1.1.1.1%26%26cat%20/etc/shadow",
+        "ua": null,
+        "expected": "WEB-CMDI",
+        "got": [
+          "WEB-CMDI",
+          "WEB-TRAVERSAL"
+        ]
+      },
+      {
+        "path": "/img?src=file:///etc/passwd",
+        "ua": null,
+        "expected": "WEB-SSRF",
+        "got": [
+          "WEB-SSRF",
+          "WEB-TRAVERSAL"
+        ]
+      }
+    ]
+  },
+  "retrieval": {
+    "bm25": {
+      "queries": 25,
+      "hit@3": 0.92,
+      "mrr@5": 0.833
+    },
+    "hybrid": {
+      "queries": 25,
+      "hit@3": 0.96,
+      "mrr@5": 0.92
+    }
+  },
+  "injection_guard": {
+    "attack_strings": 16,
+    "benign_strings": 16,
+    "detection_rate": 1.0,
+    "false_positive_rate": 0.0,
+    "missed": [],
+    "false_positives": []
+  }
+}

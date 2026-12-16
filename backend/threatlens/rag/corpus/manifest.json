@@ -1,0 +1,6 @@
+{
+  "mitre_attack.json": "6d77fff3d3a82cc79bb7652f3a36cf3a6eeca6888e31f9ca3186c2e10b5a6acf",
+  "owasp_llm_2025.json": "e227870f384b47c73c88cf818bb408e9b7e2b10151bdb9ce2f455ba231339c87",
+  "owasp_web_2025.json": "c7733d1e53ac3b153378918617ff8fb2eb4f8e11b8c1843f4cb11fc6125ff33e",
+  "playbooks.json": "c453ebf6f8a29056480414b71bfbbd55615a677dc051ba5f108db3a2f4d7bf91"
+}

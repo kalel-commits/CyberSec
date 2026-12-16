@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Local data, secrets, tooling output
+.data/
+.env
+.uvicorn.log
+.playwright-mcp/
+*.tsbuildinfo

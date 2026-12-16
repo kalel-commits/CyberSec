@@ -1,0 +1,74 @@
+[
+  {
+    "id": "PB-SQLI",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: SQL injection attempt",
+    "text": "1. Check the response codes: 200 with a large or unusual body size, or 500 errors, suggest the payload reached the database. 2. Find all requests from the source IP in the last 24 hours and check for sqlmap or other automation. 3. Check database logs for errors or unusual queries at the same timestamps. 4. If exploitation is likely, rotate the application's database credentials and check for data exfiltration. 5. Block the source at the WAF after analyst approval and open a ticket to fix the vulnerable parameter with a parameterized query.",
+    "tags": ["playbook", "sqli"],
+    "attack": ["T1190"]
+  },
+  {
+    "id": "PB-XSS",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Cross-site scripting attempt",
+    "text": "1. Work out whether the payload is reflected (in the response) or stored (saved and shown to other users). 2. For stored XSS, find and remove the stored payload and identify affected users and sessions. 3. Check that a Content-Security-Policy header is set and that output encoding is applied in the template. 4. Invalidate sessions if cookie theft (document.cookie) is possible. 5. Add a regression test for the vulnerable field.",
+    "tags": ["playbook", "xss"],
+    "attack": ["T1190"]
+  },
+  {
+    "id": "PB-CMDI",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Command injection or web shell",
+    "text": "1. Treat it as a potential host compromise. 2. Check the web server's process tree for shells (sh, bash, cmd.exe, powershell) spawned around the request time. 3. Look for new files in web-accessible directories and for outbound connections to the IPs or domains in the payload (wget/curl targets). 4. If confirmed, isolate the host, capture memory and disk, rotate credentials available to the service, and rebuild from a known-good image. 5. Escalate to incident response.",
+    "tags": ["playbook", "command-injection", "web-shell"],
+    "attack": ["T1059.004", "T1505.003"]
+  },
+  {
+    "id": "PB-TRAVERSAL",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Path traversal or local file inclusion",
+    "text": "1. Check whether any traversal request returned 200 and compare the response size with the size of the targeted file (for example /etc/passwd). 2. If sensitive files were read, assume the credentials in them are compromised and rotate them. 3. Fix the file-handling code to canonicalize paths and use an allow-list. 4. Search for follow-up activity from the same IP.",
+    "tags": ["playbook", "path-traversal", "lfi"],
+    "attack": ["T1083"]
+  },
+  {
+    "id": "PB-BRUTEFORCE",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Brute force or credential stuffing",
+    "text": "1. Count failed and successful logins per source IP and per username. 2. If any attempt succeeded, reset that account's password, revoke its sessions and review its recent activity. 3. Apply rate limiting or a CAPTCHA to the login endpoint and enable MFA. 4. Check the source IPs against threat intelligence (AbuseIPDB, OTX). 5. Block persistent sources after analyst approval.",
+    "tags": ["playbook", "brute-force", "authentication"],
+    "attack": ["T1110", "T1078"]
+  },
+  {
+    "id": "PB-SENSITIVE-FILES",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Sensitive file or config exposure",
+    "text": "1. Check the response code for each requested file. A 404/403 is just reconnaissance; a 200 is an exposure. 2. For an exposed .env, .git or config backup, rotate every secret it contained immediately, because it should be treated as public. 3. Block dotfiles and backup extensions at the web server or CDN. 4. Remove the files from the deployment and add a CI check that prevents them being deployed.",
+    "tags": ["playbook", "misconfiguration", "secrets"],
+    "attack": ["T1552.001", "T1595.002"]
+  },
+  {
+    "id": "PB-SSRF",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Server-side request forgery",
+    "text": "1. Check whether the application made the outbound request: look at egress/proxy logs for connections to the target (169.254.169.254, internal IPs). 2. If cloud metadata was reachable, rotate the instance role credentials and review cloud audit logs (CloudTrail) for use of them. 3. Enforce IMDSv2 on AWS, block link-local addresses on egress, and validate URLs against an allow-list.",
+    "tags": ["playbook", "ssrf"],
+    "attack": ["T1190", "T1552"]
+  },
+  {
+    "id": "PB-LLM-INJECTION",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Prompt injection found in log data",
+    "text": "1. A prompt-injection string inside logged fields (User-Agent, URL, Referer) is a deliberate attempt to manipulate AI-assisted analysis, which means the attacker knows or suspects an LLM reads the logs. 2. Do not trust any automated downgrade of the related alert; the deterministic detection verdict stands. 3. Review all other requests from the same source manually. 4. Record the payload as an indicator and add it to the injection-detection test set.",
+    "tags": ["playbook", "prompt-injection", "llm"],
+    "attack": ["T1562"]
+  },
+  {
+    "id": "PB-LOG4SHELL",
+    "source": "ThreatLens Playbooks",
+    "title": "Playbook: Log4Shell / JNDI injection attempt",
+    "text": "1. Check whether any Java service using Log4j 2.0-beta9 to 2.14.1 processed the request (CVE-2021-44228, CISA KEV listed). 2. Look for outbound LDAP/RMI/DNS connections to the host named in the ${jndi:...} payload, since a callback means exploitation worked. 3. Upgrade Log4j to 2.17.1 or later. 4. If a callback happened, treat the host as compromised and follow the command-injection playbook.",
+    "tags": ["playbook", "log4shell", "cve"],
+    "attack": ["T1190"]
+  }
+]

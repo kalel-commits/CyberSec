@@ -1,0 +1,90 @@
+[
+  {
+    "id": "ATTACK-T1190",
+    "source": "MITRE ATT&CK",
+    "title": "T1190 Exploit Public-Facing Application",
+    "text": "Tactic: Initial Access. Adversaries exploit a weakness in an Internet-facing application (web server, database, API, VPN appliance) to get into a network. The weakness can be a bug, a misconfiguration or a vulnerable component; SQL injection, command injection, deserialization and Log4Shell-style payloads all fall here. Detection: web application firewall and web server logs showing exploit payloads, abnormal error rates, and unusual child processes spawned by the web server. Mitigations: patching, application isolation, WAF, least privilege, and vulnerability scanning.",
+    "tags": ["initial-access", "exploit", "web"],
+    "attack": ["T1190"]
+  },
+  {
+    "id": "ATTACK-T1595.002",
+    "source": "MITRE ATT&CK",
+    "title": "T1595.002 Active Scanning: Vulnerability Scanning",
+    "text": "Tactic: Reconnaissance. Adversaries scan victims for vulnerabilities, checking server banners, versions and known-vulnerable paths. Typical web log signs: scanner User-Agents (sqlmap, Nikto, Nuclei, Nmap NSE, gobuster, dirbuster, wpscan, masscan, zgrab), many 404s across many paths in seconds, and requests for well-known sensitive files. Detection: rate and diversity of requested paths per source IP. Mitigation: reduce exposed surface; scanning itself is hard to prevent, but it is an early warning sign.",
+    "tags": ["reconnaissance", "scanning"],
+    "attack": ["T1595.002"]
+  },
+  {
+    "id": "ATTACK-T1110",
+    "source": "MITRE ATT&CK",
+    "title": "T1110 Brute Force (Password Guessing, Spraying, Credential Stuffing)",
+    "text": "Tactic: Credential Access. Sub-techniques: T1110.001 Password Guessing (many passwords against one account), T1110.003 Password Spraying (one common password against many accounts), T1110.004 Credential Stuffing (leaked username/password pairs from other breaches). Web log signs: repeated POSTs to login endpoints with 401/403 responses from one IP or a botnet, then a success. Mitigations: MFA, account lockout policies, rate limiting, and breached-password detection.",
+    "tags": ["credential-access", "brute-force"],
+    "attack": ["T1110", "T1110.001", "T1110.003", "T1110.004"]
+  },
+  {
+    "id": "ATTACK-T1505.003",
+    "source": "MITRE ATT&CK",
+    "title": "T1505.003 Server Software Component: Web Shell",
+    "text": "Tactic: Persistence. Adversaries put a web shell on a web server to keep access and run commands through HTTP. Log signs: requests to unusual script files (shell.php, cmd.aspx, up.jsp) in upload or image directories, parameters such as cmd=, exec=, c= containing OS commands, and POSTs to static-content folders. Mitigations: block execution in upload directories, file integrity monitoring, and least privilege for the web server account.",
+    "tags": ["persistence", "web-shell"],
+    "attack": ["T1505.003"]
+  },
+  {
+    "id": "ATTACK-T1059.004",
+    "source": "MITRE ATT&CK",
+    "title": "T1059.004 Command and Scripting Interpreter: Unix Shell",
+    "text": "Tactic: Execution. Adversaries run commands through Unix shells. Through a web vulnerability this appears as payloads with ;, |, &&, backticks or $() followed by commands like id, whoami, uname -a, cat /etc/passwd, wget or curl to download tools, or nc/bash reverse shells. Detection: command syntax in HTTP parameters, and shells spawned by web server processes. Mitigations: never pass user input to a shell, use safe APIs, and run services with restricted privileges.",
+    "tags": ["execution", "command-injection", "shell"],
+    "attack": ["T1059", "T1059.004"]
+  },
+  {
+    "id": "ATTACK-T1083",
+    "source": "MITRE ATT&CK",
+    "title": "T1083 File and Directory Discovery",
+    "text": "Tactic: Discovery. Adversaries enumerate files and directories. Through web applications this includes path traversal (../../etc/passwd, ..%2f..%2f, ..\\..\\windows\\win.ini) and local file inclusion (page=php://filter/..., file=/proc/self/environ). A successful 200 response with an unusually large body on a traversal request suggests the file was read. Mitigations: canonicalize paths, use allow-lists of files, and chroot or containerize the application.",
+    "tags": ["discovery", "path-traversal", "lfi"],
+    "attack": ["T1083"]
+  },
+  {
+    "id": "ATTACK-T1552.001",
+    "source": "MITRE ATT&CK",
+    "title": "T1552.001 Unsecured Credentials: Credentials In Files",
+    "text": "Tactic: Credential Access. Adversaries search for credentials stored in files such as .env, config backups, .git directories, wp-config.php or cloud credential files. Web log signs: requests for /.env, /.git/config, /config.json, /.aws/credentials, and backup archives. A 200 response means the credentials should be treated as compromised and rotated. Mitigations: keep secrets in a secrets manager, block dotfiles at the server, and scan repositories for secrets.",
+    "tags": ["credential-access", "secrets", "dotfiles"],
+    "attack": ["T1552", "T1552.001"]
+  },
+  {
+    "id": "ATTACK-T1078",
+    "source": "MITRE ATT&CK",
+    "title": "T1078 Valid Accounts",
+    "text": "Tactics: Initial Access, Persistence, Privilege Escalation, Defense Evasion. Adversaries use stolen or guessed credentials of real accounts, which makes their activity look legitimate. Web signs: a login success after a brute-force run, logins from new countries or ASNs, and access to admin functions from accounts that do not normally use them. Mitigations: MFA, anomaly detection on logins, and privileged account management.",
+    "tags": ["initial-access", "valid-accounts"],
+    "attack": ["T1078"]
+  },
+  {
+    "id": "ATTACK-T1499.003",
+    "source": "MITRE ATT&CK",
+    "title": "T1499.003 Endpoint Denial of Service: Application Exhaustion Flood",
+    "text": "Tactic: Impact. Adversaries send many requests to expensive application features (search, report generation, login, LLM endpoints) to exhaust resources. Log signs: request bursts from one or many IPs against one costly endpoint, and rising latency and 5xx rates. Mitigations: rate limiting, caching, queueing, autoscaling, and CDN/WAF protection.",
+    "tags": ["impact", "dos"],
+    "attack": ["T1499", "T1499.003"]
+  },
+  {
+    "id": "ATTACK-T1562",
+    "source": "MITRE ATT&CK",
+    "title": "T1562 Impair Defenses",
+    "text": "Tactic: Defense Evasion. Adversaries disable or change security tools and logging to avoid detection. Against AI-assisted security tooling this includes manipulating the analysis itself, for example planting prompt-injection text in logged fields so an LLM classifies malicious activity as benign. Mitigations: protect security tooling configuration, alert on logging gaps, and never let automated components downgrade detections without review.",
+    "tags": ["defense-evasion", "log-tampering"],
+    "attack": ["T1562"]
+  },
+  {
+    "id": "ATTACK-T1195",
+    "source": "MITRE ATT&CK",
+    "title": "T1195 Supply Chain Compromise",
+    "text": "Tactic: Initial Access. Adversaries manipulate products or delivery mechanisms before the final consumer receives them: compromised dependencies, development tools, build systems or update channels. Mitigations: verify software integrity, use SBOMs and dependency scanning, and restrict build pipeline permissions.",
+    "tags": ["initial-access", "supply-chain"],
+    "attack": ["T1195"]
+  }
+]

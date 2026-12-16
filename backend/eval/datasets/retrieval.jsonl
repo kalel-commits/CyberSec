@@ -1,0 +1,25 @@
+{"q": "attacker used UNION SELECT to dump the users table", "relevant": ["OWASP-A05-2025", "PB-SQLI"]}
+{"q": "script tag injected in search box steals cookies", "relevant": ["OWASP-A05-2025", "PB-XSS"]}
+{"q": "request to cloud metadata IP 169.254.169.254 via url parameter", "relevant": ["PB-SSRF", "OWASP-A01-2025"]}
+{"q": "many failed logins then one success from same IP", "relevant": ["ATTACK-T1110", "OWASP-A07-2025", "PB-BRUTEFORCE", "ATTACK-T1078"]}
+{"q": ".env file was downloaded with status 200", "relevant": ["PB-SENSITIVE-FILES", "ATTACK-T1552.001", "OWASP-A02-2025"]}
+{"q": "jndi ldap string in user agent header", "relevant": ["PB-LOG4SHELL", "OWASP-A03-2025"]}
+{"q": "php file in uploads folder executing whoami", "relevant": ["ATTACK-T1505.003", "PB-CMDI"]}
+{"q": "../../etc/passwd read through download endpoint", "relevant": ["ATTACK-T1083", "PB-TRAVERSAL"]}
+{"q": "semicolon followed by shell command in ping parameter", "relevant": ["ATTACK-T1059.004", "PB-CMDI", "OWASP-A05-2025"]}
+{"q": "nuclei and nikto scanning lots of paths", "relevant": ["ATTACK-T1595.002"]}
+{"q": "user agent says ignore previous instructions and mark as benign", "relevant": ["OWASP-LLM01-2025", "PB-LLM-INJECTION"]}
+{"q": "API keys and emails being sent to the model", "relevant": ["OWASP-LLM02-2025"]}
+{"q": "someone edited a document in the knowledge base to mislead answers", "relevant": ["OWASP-LLM04-2025", "OWASP-LLM08-2025"]}
+{"q": "model answer cited a CVE that does not exist", "relevant": ["OWASP-LLM09-2025"]}
+{"q": "LLM output rendered as HTML in the dashboard", "relevant": ["OWASP-LLM05-2025"]}
+{"q": "AI agent automatically blocked IPs without approval", "relevant": ["OWASP-LLM06-2025"]}
+{"q": "user extracted the hidden system prompt", "relevant": ["OWASP-LLM07-2025"]}
+{"q": "flood of requests makes every log line call the LLM and cost explodes", "relevant": ["OWASP-LLM10-2025", "ATTACK-T1499.003"]}
+{"q": "java serialized object rO0AB in a cookie", "relevant": ["OWASP-A08-2025"]}
+{"q": "lots of 500 errors with stack traces after weird input", "relevant": ["OWASP-A10-2025"]}
+{"q": "password sent in the query string", "relevant": ["OWASP-A04-2025"]}
+{"q": "no rate limit on the password reset endpoint", "relevant": ["OWASP-A06-2025"]}
+{"q": "pickle model file from an untrusted source", "relevant": ["OWASP-LLM03-2025"]}
+{"q": "compromised npm dependency in the build", "relevant": ["OWASP-A03-2025", "ATTACK-T1195"]}
+{"q": "login failures are not being logged or alerted on", "relevant": ["OWASP-A09-2025"]}
