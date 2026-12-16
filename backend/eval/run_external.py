@@ -112,12 +112,15 @@ def parse_csic(path: Path) -> list[dict]:
 
 
 def score_csic(requests: list[dict], with_body: bool) -> tuple[int, Counter, list[str], int]:
-    flagged, by_rule, examples, hygiene = 0, Counter(), [], 0
+    flagged, by_rule, examples, hygiene, unparsed = 0, Counter(), [], 0, 0
     for r in requests:
         path = r["path"]
         if with_body and r["body"]:
             path += ("&" if "?" in path else "?") + r["body"]
         got = rules_for(path.replace(" ", "%20"), r["ua"] or "Mozilla/5.0", r["method"])
+        if "__unparsed__" in got:  # not a log line we can read; counts as "not flagged"
+            unparsed += 1
+            continue
         # Hygiene rules only make sense on the real URL, never on a POST body.
         if got & HYGIENE_RULES and rules_for(r["path"].replace(" ", "%20")) & HYGIENE_RULES:
             hygiene += 1
@@ -127,6 +130,8 @@ def score_csic(requests: list[dict], with_body: bool) -> tuple[int, Counter, lis
             by_rule.update(got)
             if len(examples) < 12:
                 examples.append(f"{sorted(got)} {path[:140]}")
+    if unparsed:
+        by_rule["(unparsed, counted as missed)"] = unparsed
     return flagged, by_rule, examples, hygiene
 
 

@@ -69,10 +69,12 @@ The gap (SQLi drops from 79% to 45%) is the main limitation of hand-written sign
 
 [HTTP CSIC 2010](https://www.tic.itefi.csic.es/dataset/) contains e-commerce traffic labelled normal or anomalous. Results below are on unique requests:
 
-| | False positives (9,644 normal) | Detected (15,954 anomalous) | Precision |
-|---|---|---|---|
-| URL only (what an access log records) | **0.00%** | 17.2% | 100% |
-| URL + POST body (what a WAF sees) | **0.00%** | 27.4% | 100% |
+| | TP | FP | TN | FN | Precision | Recall | Specificity | F1 | Accuracy |
+|---|---|---|---|---|---|---|---|---|---|
+| URL only (what an access log records) | 2,744 | **0** | 9,644 | 13,210 | **1.00** | 0.172 | **1.00** | 0.294 | 0.484 |
+| URL + POST body (what a WAF sees) | 4,371 | **0** | 9,644 | 11,583 | **1.00** | 0.274 | **1.00** | 0.430 | 0.548 |
+
+Accuracy stays low because CSIC is 62% anomalous; precision and specificity (no alert fatigue) are the figures that matter for a first-tier filter.
 
 2,967 normal CSIC requests send a password in the URL. They are reported as an A04 hygiene finding, not counted as attacks.
 Most CSIC "anomalies" are malformed values or renamed parameters (`pwdA=`), which no signature can catch. Rules give precision; recall on anomalies needs a behavioural model.
@@ -90,6 +92,21 @@ This evaluation already caught one regression: a broadened command-injection rul
 
 These are small, author-written regression sets, not benchmark claims.
 
+### Does RAG help? Live triage with and without retrieval (`backend/eval/run_triage_eval.py`)
+
+The 17 sample alerts were each triaged twice by `openai/gpt-oss-120b` (Groq): with the top-5 retrieved documents, and with an empty knowledge section. The model's raw answer is scored before any guard repairs it.
+
+| | With RAG | Without RAG |
+|---|---|---|
+| Valid schema JSON | 17/17 | 17/17 |
+| OWASP category / ATT&CK agree with detector | 17/17 / 17/17 | 17/17 / 17/17 |
+| Invented ATT&CK IDs | 0 | 0 |
+| Citations / citations that are retrieved docs | **55 / 55** | 0 / n/a |
+| Prompt-injection alerts where the verdict held | 2/2 | 2/2 |
+| Gold docs in top-5 retrieval (BM25 and hybrid) | 17/17 | n/a |
+
+Classification doesn't depend on RAG: the detector's labels are already in the prompt, and the rules do the detecting. What RAG adds is a **verifiable** answer: every claim cites a real OWASP entry, ATT&CK technique or playbook the analyst can open, plus the organisation's own response steps. A harder ablation that hides the detector labels is future work.
+
 ### Reproduce
 
 ```bash
@@ -97,6 +114,7 @@ cd backend
 python eval/fetch_datasets.py    # ~37 MB into .data/datasets (gitignored), pinned commits
 python eval/run_external.py      # writes eval/results_external.json (shown in the UI)
 python eval/run_eval.py
+python eval/run_triage_eval.py   # needs a real LLM_PROVIDER; writes eval/results_triage.json
 ```
 
 On Windows, Defender blocks reading one PayloadsAllTheThings XSS list (`IntrudersXSS.txt`), so it's left out.
@@ -138,7 +156,7 @@ If the model is unreachable or a guard blocks its output, ThreatLens falls back 
 
 ```bash
 cd backend
-pytest -q                          # 53 tests: parser, rules, every guard, RAG, providers, API
+pytest -q                          # 56 tests: parser, rules, every guard, RAG, providers, API
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```

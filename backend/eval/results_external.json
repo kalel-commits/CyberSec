@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-16T09:02:26+00:00",
+  "generated_at": "2026-12-16T09:33:05+00:00",
   "sources": {
     "payloads": "swisskyrepo/PayloadsAllTheThings@52cd680 (dev)",
     "heldout": "danielmiessler/SecLists@fb75108 (held-out)",
@@ -217,7 +217,7 @@
         "WEB-CRLF": 359,
         "WEB-CMDI": 67,
         "WEB-TRAVERSAL": 63,
-        "__unparsed__": 1
+        "(unparsed, counted as missed)": 1
       },
       "false_positive_examples": [],
       "normal_requests_with_credentials_in_url": 2967
@@ -235,7 +235,7 @@
         "WEB-CRLF": 718,
         "WEB-CMDI": 134,
         "WEB-TRAVERSAL": 126,
-        "__unparsed__": 1
+        "(unparsed, counted as missed)": 1
       },
       "false_positive_examples": [],
       "normal_requests_with_credentials_in_url": 2967
