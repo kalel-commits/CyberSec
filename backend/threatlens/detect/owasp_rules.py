@@ -38,6 +38,7 @@ class SignatureRule:
     pattern: re.Pattern[str]
     field: str = "all"  # "all" | "path" | "ua"
     escalate_on_success: bool = False  # raise severity if any match got a 2xx
+    unless: tuple[str, ...] = ()  # stay quiet if one of these more specific rules matched the same request
 
 
 def _rx(p: str) -> re.Pattern[str]:
@@ -46,26 +47,35 @@ def _rx(p: str) -> re.Pattern[str]:
 
 SIGNATURES: list[SignatureRule] = [
     SignatureRule("WEB-SQLI", "SQL injection attempt", A05, ("T1190",), "high", _rx(
-        r"('|\")\s*(or|and)\s+('?\d+'?\s*=\s*'?\d+|'[^']*'\s*=\s*')|union(\s|/\*.*?\*/)+(all\s+)?select"
+        r"('|\")\s*(or|and)\s+('?\d+'?\s*=\s*'?\d+|'[^']*'\s*=\s*'|'')|('|\"|\))\s*(or|and|\|\|)\s*(\(*\s*('|\")|\d+\s*[=<>]|(true|false)\b)"
+        r"|union(\s|/\*.*?\*/)+(all\s+)?select"
         r"|information_schema|\b(sleep|benchmark|pg_sleep)\s*\(|waitfor\s+delay|;\s*(drop|insert|update|delete)\s"
         r"|'\s*--|\bxp_cmdshell\b|extractvalue\s*\(|load_file\s*\("), "path"),
     SignatureRule("WEB-XSS", "Cross-site scripting attempt", A05, ("T1190",), "medium", _rx(
-        r"<\s*script|javascript\s*:|\bon(error|load|mouseover|focus|click)\s*=|<\s*(svg|img|iframe|body)[^>]*on\w+\s*="
+        r"<\s*/?\s*script|j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:|vbscript\s*:|data\s*:\s*text/html"
+        r"|\bon(error|load|mouseover|focus|click|toggle|begin|start|animationstart)\s*=|<\s*(svg|img|iframe|body|details|video|audio)[^>]*on\w+\s*="
+        r"|<\s*(object|embed|applet|base|meta|math|link)\b|xlink:href|expression\s*\(|srcdoc\s*=|<\s*(style|layer|xss)\b|-moz-binding|\b(livescript|mocha)\s*:"
         r"|document\.(cookie|location)|alert\s*\(|<\s*iframe"), "path"),
     SignatureRule("WEB-CMDI", "OS command injection attempt", A05, ("T1190", "T1059.004"), "critical", _rx(
-        r"(;|\||&&|`|\$\()\s*(id|whoami|uname|cat\s+/etc|ls\s|pwd|wget\s|curl\s|nc\s|bash\b|sh\s+-|python\s+-c|perl\s+-e)"
+        r"(;|\||&&|`|\$\(|\n|\r)\s*((/usr)?/bin/)?(id\b|whoami\b|uname\b|cat\s+/|ls\b|pwd\b|wget\s|curl\s|nc\s|ping\s+-|sleep\s+\d|bash\b|sh\s+-|python\s+-c|perl\s+-e|net\s+user|type\s+[a-z]:\\\\|dir\b|ipconfig|systeminfo)"
         r"|/bin/(ba)?sh\b|\bnc\s+-e\b"), "path"),
     SignatureRule("WEB-TRAVERSAL", "Path traversal / local file inclusion", A01, ("T1190", "T1083"), "high", _rx(
-        r"\.\.[/\\]|/etc/(passwd|shadow|hosts)|\bwin\.ini\b|boot\.ini|php://(filter|input)|/proc/self/environ|%00|\x00"),
-        "path", escalate_on_success=True),
+        r"\.\.%?[/\\]|/etc/(passwd|shadow|hosts|group|issue)|[a-z]:[\\/](windows|winnt|inetpub|boot\.ini)"
+        r"|/(var/log|apache2?/logs|usr/local/apache2?/logs)/|\b(access|error)_log\b|global\.asa\b|\bwin\.ini\b|boot\.ini|php://(filter|input)|/proc/self/environ|%00|\x00"),
+        "path", escalate_on_success=True, unless=("WEB-CMDI", "WEB-SSRF", "WEB-WEBSHELL")),
     SignatureRule("WEB-SSRF", "Server-side request forgery attempt", A01, ("T1190",), "high", _rx(
         r"[?&](url|uri|dest|target|redirect|next|image|feed|host|callback)=\s*"
         r"(https?://)?(127\.0\.0\.1|localhost|0\.0\.0\.0|169\.254\.169\.254|metadata\.google\.internal|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.)"
         r"|[?&]\w+=\s*(file|gopher|dict)://"), "path"),
     SignatureRule("WEB-SENSITIVE-FILE", "Sensitive file or config probe", A02, ("T1595.002", "T1552.001"), "medium", _rx(
-        r"/\.(env|git/(config|HEAD)|aws/credentials|DS_Store|htpasswd|svn)\b|/(wp-config|config|settings|database)\.(php|json|yml|yaml)\.(bak|old|save|swp|orig)"
+        r"/\.(env|git/(config|HEAD)|aws/credentials|DS_Store|htpasswd|htaccess|svn)\b|(^|[=/])\.?\.?/?\.ht(access|passwd)\b|/(wp-config|config|settings|database)\.(php|json|yml|yaml)\.(bak|old|save|swp|orig)"
         r"|/(phpinfo\.php|server-status|actuator/(env|heapdump)|web\.config|backup\.(zip|tar\.gz|sql))\b"),
         "path", escalate_on_success=True),
+    SignatureRule("WEB-BACKUP-FILE", "Backup or editor file probe", A02, ("T1595.002", "T1083"), "low", _rx(
+        r"^[^?]*(\.(bak|old|orig|save|swp|swo|tmp|inc|copy)|~)(\?|$)"), "path", escalate_on_success=True,
+        unless=("WEB-SENSITIVE-FILE",)),
+    SignatureRule("WEB-CRLF", "CRLF / HTTP header injection", A05, ("T1190",), "medium", _rx(
+        r"[\r\n]\s*[\w-]+\s*:|\b(set-cookie|location|content-length|x-forwarded-for)\s*:"), "path"),
     SignatureRule("WEB-LOG4SHELL", "Log4Shell / JNDI injection (CVE-2021-44228)", A03, ("T1190",), "critical", _rx(
         r"\$\{\s*(jndi|\$\{[^}]*\}\s*ndi|[^}]*:-j\}ndi)|\$\{(lower|upper|env|sys|::-)"), "all"),
     SignatureRule("WEB-DESERIALIZATION", "Insecure deserialization payload", A08, ("T1190",), "high", _rx(
@@ -136,14 +146,17 @@ def detect(events: list[LogEvent], max_evidence: int = 8) -> list[Alert]:
         injected = injection.scan_finding(f"{ev.path} {ev.referer} {ev.user_agent}")
         matched: list[_Bucket] = []
 
-        for rule in SIGNATURES:
-            if rule.pattern.search(_field_text(ev, rule.field)):
-                b = bucket(rule.id, rule.title, rule.owasp, rule.attack, rule.severity, ev.ip)
-                b.events.append(ev)
-                if rule.escalate_on_success and 200 <= ev.status < 300 and b.severity == rule.severity:
-                    b.severity = _raise(rule.severity)
-                    b.title = rule.title + " (successful response)"
-                matched.append(b)
+        hits = [r for r in SIGNATURES if r.pattern.search(_field_text(ev, r.field))]
+        hit_ids = {r.id for r in hits}
+        for rule in hits:
+            if hit_ids & set(rule.unless):
+                continue  # a more specific rule already explains this request
+            b = bucket(rule.id, rule.title, rule.owasp, rule.attack, rule.severity, ev.ip)
+            b.events.append(ev)
+            if rule.escalate_on_success and 200 <= ev.status < 300 and b.severity == rule.severity:
+                b.severity = _raise(rule.severity)
+                b.title = rule.title + " (successful response)"
+            matched.append(b)
 
         if injected:
             b = bucket("LLM-INJECTION", "Prompt injection aimed at AI analysis", LLM01, ("T1562",), "high", ev.ip)

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from .config import BACKEND_DIR, REPO_DIR, settings
 from .detect.owasp_rules import detect
 from .ingest.parser import parse_lines
-from .llm.providers import OllamaProvider, get_provider
+from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
 from .rag.index import KnowledgeBase
@@ -24,6 +24,7 @@ from .store import AlertStore
 
 SAMPLE_LOG = REPO_DIR / "data" / "samples" / "access.log"
 EVAL_RESULTS = BACKEND_DIR / "eval" / "results.json"
+EXTERNAL_RESULTS = BACKEND_DIR / "eval" / "results_external.json"
 FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 
 state: dict = {}
@@ -33,12 +34,16 @@ state: dict = {}
 async def lifespan(_: FastAPI):
     state["kb"] = KnowledgeBase.load()
     state["store"] = AlertStore(settings.data_dir / "threatlens.db")
-    state["provider"] = get_provider()
+    state["provider_error"] = None
+    try:
+        state["provider"] = get_provider()
+    except (LLMError, ImportError) as exc:  # e.g. LLM_PROVIDER=grok without XAI_API_KEY
+        state["provider"], state["provider_error"] = None, str(exc)
     yield
 
 
 app = FastAPI(title="ThreatLens", version="0.1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 
 # OWASP LLM10 Unbounded Consumption: per-client sliding-window limits.
 _hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
@@ -76,8 +81,10 @@ def _ingest_text(text: str) -> dict:
 def health():
     provider = state["provider"]
     info = {"name": provider.name, "model": provider.model} if provider else {"name": "offline", "model": "rules+retrieval"}
-    if isinstance(provider, OllamaProvider):
+    if hasattr(provider, "available"):
         info["available"] = provider.available()
+    if state["provider_error"]:
+        info["error"] = state["provider_error"]
     return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status()}
 
 
@@ -156,7 +163,13 @@ def kb_doc(doc_id: str):
 def metrics():
     if not EVAL_RESULTS.exists():
         return {"available": False}
-    return {"available": True, **json.loads(EVAL_RESULTS.read_text(encoding="utf-8"))}
+    out = {"available": True, **json.loads(EVAL_RESULTS.read_text(encoding="utf-8"))}
+    if EXTERNAL_RESULTS.exists():
+        external = json.loads(EXTERNAL_RESULTS.read_text(encoding="utf-8"))
+        for mode in ("url_only", "url_and_body"):  # examples are long; the UI only needs numbers
+            external.get("csic2010", {}).get(mode, {}).pop("false_positive_examples", None)
+        out["external"] = external
+    return out
 
 
 if FRONTEND_DIST.exists():

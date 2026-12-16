@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 # Tests never download embedding models and never call a real LLM.
+os.environ["THREATLENS_SKIP_DOTENV"] = "1"  # a developer's .env must not change test behaviour
 os.environ.setdefault("DENSE_RETRIEVAL", "0")
 os.environ.setdefault("LLM_PROVIDER", "offline")
 

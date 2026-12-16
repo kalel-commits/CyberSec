@@ -11,6 +11,27 @@ REPO_DIR = BACKEND_DIR.parent
 CORPUS_DIR = PACKAGE_DIR / "rag" / "corpus"
 
 
+def _load_dotenv(path: Path) -> None:
+    """Minimal .env reader: KEY=VALUE lines; real environment variables win."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if value[:1] in {'"', "'"} and value.count(value[0]) >= 2:
+            value = value[1 : value.index(value[0], 1)]  # quoted: keep everything inside the quotes
+        else:
+            value = value.split(" #", 1)[0].strip()  # unquoted: drop an inline comment
+        os.environ.setdefault(key.strip(), value)
+
+
+if os.getenv("THREATLENS_SKIP_DOTENV") != "1":
+    _load_dotenv(REPO_DIR / ".env")
+
+
 def _bool(name: str, default: bool) -> bool:
     raw = os.getenv(name)
     if raw is None:
@@ -25,6 +46,9 @@ class Settings:
     ollama_url: str = field(default_factory=lambda: os.getenv("OLLAMA_URL", "http://localhost:11434"))
     ollama_model: str = field(default_factory=lambda: os.getenv("OLLAMA_MODEL", "qwen3.5:latest"))
     anthropic_model: str = field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-opus-5-5"))
+    xai_api_key: str = field(default_factory=lambda: os.getenv("XAI_API_KEY", ""), repr=False)
+    xai_base_url: str = field(default_factory=lambda: os.getenv("XAI_BASE_URL", "https://api.x.ai/v1"))
+    grok_model: str = field(default_factory=lambda: os.getenv("GROK_MODEL", "grok-4-1-fast-non-reasoning"))
     llm_timeout_s: float = field(default_factory=lambda: float(os.getenv("LLM_TIMEOUT_S", "90")))
     llm_max_tokens: int = field(default_factory=lambda: int(os.getenv("LLM_MAX_TOKENS", "4000")))
 

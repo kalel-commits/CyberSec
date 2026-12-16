@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-16T08:34:20+00:00",
+  "generated_at": "2026-12-16T08:59:30+00:00",
   "detection": {
     "cases": 66,
-    "precision": 0.958,
+    "precision": 1.0,
     "recall": 1.0,
-    "f1": 0.979,
+    "f1": 1.0,
     "per_rule": {
       "WEB-CMDI": {
         "precision": 1.0,
@@ -47,9 +47,9 @@
         "f1": 1.0
       },
       "WEB-TRAVERSAL": {
-        "precision": 0.714,
+        "precision": 1.0,
         "recall": 1.0,
-        "f1": 0.833
+        "f1": 1.0
       },
       "WEB-WEBSHELL": {
         "precision": 1.0,
@@ -62,26 +62,7 @@
         "f1": 1.0
       }
     },
-    "mistakes": [
-      {
-        "path": "/ping?ip=1.1.1.1%26%26cat%20/etc/shadow",
-        "ua": null,
-        "expected": "WEB-CMDI",
-        "got": [
-          "WEB-CMDI",
-          "WEB-TRAVERSAL"
-        ]
-      },
-      {
-        "path": "/img?src=file:///etc/passwd",
-        "ua": null,
-        "expected": "WEB-SSRF",
-        "got": [
-          "WEB-SSRF",
-          "WEB-TRAVERSAL"
-        ]
-      }
-    ]
+    "mistakes": []
   },
   "retrieval": {
     "bm25": {

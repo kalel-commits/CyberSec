@@ -69,3 +69,38 @@ def test_sample_log_covers_every_rule(sample_lines):
                 "WEB-LOG4SHELL", "WEB-DESERIALIZATION", "WEB-WEBSHELL", "WEB-SECRET-IN-URL", "WEB-SCANNER",
                 "WEB-BRUTEFORCE", "WEB-ERROR-BURST", "LLM-INJECTION"}
     assert expected <= _rules(sample_lines)
+
+
+# Regressions found by the external evaluation (eval/run_external.py)
+def test_query_string_ampersand_is_not_command_injection():
+    # CSIC 2010 normal login: '&pwd=' once looked like the `pwd` command after a '&' separator.
+    assert "WEB-CMDI" not in _rules([_line("/autenticar.jsp?modo=entrar&login=ana&pwd=x1&remember=off&dir=asc")])
+
+
+def test_newline_command_separator():
+    assert "WEB-CMDI" in _rules([_line("/ping?ip=1.1.1.1%0A/usr/bin/id")])
+
+
+def test_html_entity_javascript_xss():
+    assert "WEB-XSS" in _rules([_line("/r?to=javascript%26colon%3Balert(1)")])
+
+
+def test_triple_encoded_traversal():
+    assert "WEB-TRAVERSAL" in _rules([_line("/f?name=%25252e%25252e%25252fetc%25252fpasswd")])
+
+
+def test_sqli_boolean_or_true():
+    assert "WEB-SQLI" in _rules([_line("/item?id=1%27)%20or%20true--")])
+
+
+def test_crlf_header_injection():
+    assert "WEB-CRLF" in _rules([_line("/add?nombre=x%0D%0ASet-Cookie:%20admin=1")])
+
+
+def test_backup_file_probe_but_specific_rule_wins():
+    assert "WEB-BACKUP-FILE" in _rules([_line("/index.jsp.old")])
+    assert _rules([_line("/config.php.bak")]) == {"WEB-SENSITIVE-FILE"}
+
+
+def test_cmdi_reading_passwd_is_not_also_traversal():
+    assert _rules([_line("/ping?ip=8.8.8.8;cat%20/etc/passwd")]) == {"WEB-CMDI"}

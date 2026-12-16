@@ -100,4 +100,28 @@ export interface Metrics {
   };
   retrieval?: Record<string, { queries?: number; "hit@3"?: number; "mrr@5"?: number; error?: string }>;
   injection_guard?: { attack_strings: number; benign_strings: number; detection_rate: number; false_positive_rate: number };
+  external?: External;
+}
+
+export interface PayloadRecall {
+  payloads: number;
+  recall: number;
+  payloads_excluding_probes: number;
+  recall_excluding_probes: number;
+}
+
+export interface CsicMode {
+  false_positive_rate: number;
+  false_positives: number;
+  detection_rate: number;
+  precision: number;
+  normal_requests_with_credentials_in_url: number;
+}
+
+export interface External {
+  generated_at: string;
+  sources: Record<string, string>;
+  payload_recall: Record<string, PayloadRecall | string[]>;
+  payload_recall_heldout: Record<string, PayloadRecall | string[]>;
+  csic2010: { normal_unique: number; anomalous_unique: number; url_only: CsicMode; url_and_body: CsicMode };
 }

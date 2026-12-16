@@ -1,6 +1,7 @@
 """Parse web server access logs (Apache/Nginx combined format)."""
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,7 +33,8 @@ class LogEvent:
 
     @property
     def decoded_path(self) -> str:
-        return decode(self.path)
+        # HTML entities too: "javascript&colon;" is how XSS slips past naive filters.
+        return html.unescape(decode(self.path))
 
     @property
     def inspect_text(self) -> str:
@@ -40,8 +42,8 @@ class LogEvent:
         return " ".join((self.decoded_path, decode(self.referer), decode(self.user_agent)))
 
 
-def decode(value: str, rounds: int = 2) -> str:
-    """URL-decode repeatedly so double-encoded payloads (%2527) are caught."""
+def decode(value: str, rounds: int = 4) -> str:
+    """URL-decode until stable (max `rounds`) so multi-encoded payloads (%252e, %%35%63) are caught."""
     for _ in range(rounds):
         decoded = unquote_plus(value)
         if decoded == value:

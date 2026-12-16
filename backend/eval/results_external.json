@@ -1,0 +1,244 @@
+{
+  "generated_at": "2026-12-16T09:02:26+00:00",
+  "sources": {
+    "payloads": "swisskyrepo/PayloadsAllTheThings@52cd680 (dev)",
+    "heldout": "danielmiessler/SecLists@fb75108 (held-out)",
+    "csic2010": "HTTP CSIC 2010 via Monkey-D-Groot/Machine-Learning-on-CSIC-2010@f75b251"
+  },
+  "payload_recall": {
+    "skipped_files": [],
+    "sqli": {
+      "payloads": 808,
+      "detected": 628,
+      "recall": 0.777,
+      "probe_characters": 11,
+      "payloads_excluding_probes": 797,
+      "recall_excluding_probes": 0.788,
+      "missed_examples": [
+        "or true--",
+        "or 1=1",
+        "or 1=1--",
+        "or 1=1#",
+        "or 1=1/*",
+        "admin' #",
+        "admin'/*",
+        "admin\" --",
+        "admin\" #",
+        "admin\"/*",
+        "OR 1=1",
+        "OR 1=0",
+        "OR x=x",
+        "OR x=y",
+        "OR 1=1#"
+      ]
+    },
+    "xss": {
+      "payloads": 238,
+      "detected": 233,
+      "recall": 0.979,
+      "probe_characters": 0,
+      "payloads_excluding_probes": 238,
+      "recall_excluding_probes": 0.979,
+      "missed_examples": [
+        "<h1>INJECTX</h1>",
+        "a=\"get\";",
+        "<XML SRC=\"http://ha.ckers.org/xsstest.xml\" ID=I></XML>",
+        "<HTML><BODY>",
+        "<? echo('<SCR)';"
+      ]
+    },
+    "traversal": {
+      "payloads": 1019,
+      "detected": 517,
+      "recall": 0.507,
+      "probe_characters": 11,
+      "payloads_excluding_probes": 1008,
+      "recall_excluding_probes": 0.502,
+      "missed_examples": [
+        "%0a/bin/cat%20/etc/passwd",
+        "%0a/bin/cat%20/etc/shadow",
+        "%0a/bin/cat%20/etc/passwd",
+        "%0a/bin/cat%20/etc/shadow",
+        "=3D \u201c/..\u201d . \u201c%2f..",
+        "/admin/install.php",
+        "/apache\\php\\php.ini",
+        "/.bash_history",
+        "/.bash_profile",
+        "/.bashrc",
+        "/bin/php.ini",
+        "/boot/grub/grub.conf",
+        "c:\\apache\\logs\\access.log",
+        "c:\\apache\\logs\\error.log",
+        "c:\\AppServ\\MySQL"
+      ]
+    },
+    "cmdi": {
+      "payloads": 531,
+      "detected": 233,
+      "recall": 0.439,
+      "probe_characters": 18,
+      "payloads_excluding_probes": 513,
+      "recall_excluding_probes": 0.454,
+      "missed_examples": [
+        "%20{${phpinfo()}}",
+        "%20{${sleep(20)}}",
+        "%20{${sleep(3)}}",
+        "cat /etc/hosts",
+        "cat /etc/passwd",
+        "& curl http://crowdshield.com/.testing/rce.txt",
+        "curl https://crowdshield.com/.testing/rce_vuln.txt",
+        "dir",
+        "& dir",
+        "& dir C:\\",
+        "dir C:\\",
+        "& dir C:\\Documents and Settings\\*",
+        "dir C:\\Documents and Settings\\*",
+        "& dir C:\\Users",
+        "dir C:\\Users"
+      ]
+    }
+  },
+  "payload_recall_heldout": {
+    "skipped_files": [],
+    "sqli": {
+      "payloads": 581,
+      "detected": 244,
+      "recall": 0.42,
+      "probe_characters": 41,
+      "payloads_excluding_probes": 540,
+      "recall_excluding_probes": 0.452,
+      "missed_examples": [
+        "%20or%201=1",
+        "update",
+        "||(elt(-3+5,bin(15),ord(10),hex(char(45))))",
+        "delete",
+        "like",
+        "*(|(objectclass=*))",
+        "declare @q nvarchar (200) 0x730065006c00650063 ...",
+        "or 0=0 #",
+        "insert",
+        "; exec xp_regread",
+        "@var select @var as var into temp end --",
+        "asc",
+        "# from wapiti",
+        "or 0=0 --",
+        "or 'a'='a"
+      ]
+    },
+    "xss": {
+      "payloads": 2731,
+      "detected": 2450,
+      "recall": 0.897,
+      "probe_characters": 10,
+      "payloads_excluding_probes": 2721,
+      "recall_excluding_probes": 0.9,
+      "missed_examples": [
+        "\"-prompt(8)-\"",
+        "'-prompt(8)-'",
+        "\";a=prompt,a()//",
+        "';a=prompt,a()//",
+        "'-eval(\"window['pro'%2B'mpt'](8)\")-'",
+        "\"-eval(\"window['pro'%2B'mpt'](8)\")-\"",
+        "<div style=\"font-family:'foo&#10;;color:red;';\">XXX",
+        "<div style=\"font-family:foo}color=red;\">XXX",
+        "<div style=content:url(%(svg)s)></div>",
+        "<div style=\"background:url(/f#&#127;oo/;color:red/*/foo.jpg);\">X",
+        "<div style=\"font-family:foo{bar;background:url(http://foo.f/oo};color:red/*/foo.jpg);\">X",
+        "<x style=\"background:url('x&#1;;color:red;/*')\">XXX</x>",
+        "<vmlframe xmlns=urn:schemas-microsoft-com:vml style=behavior:url(#default#vml);position:absolute;width:100%;height:100% ",
+        "<x style=\"behavior:url(%(sct)s)\">",
+        "<xml id=\"xss\" src=\"%(htc)s\"></xml> <label dataformatas=\"html\" datasrc=\"#xss\" datafld=\"payload\"></label>"
+      ]
+    },
+    "traversal": {
+      "payloads": 1725,
+      "detected": 859,
+      "recall": 0.498,
+      "probe_characters": 0,
+      "payloads_excluding_probes": 1725,
+      "recall_excluding_probes": 0.498,
+      "missed_examples": [
+        "/apache\\php\\php.ini",
+        "/apache\\php\\php.ini",
+        "/bin/php.ini",
+        "/bin/php.ini",
+        "/etc/apache/apache.conf",
+        "/etc/apache/apache.conf",
+        "/etc/apache/conf/httpd.conf",
+        "/etc/apache/conf/httpd.conf",
+        "/etc/apache/httpd.conf",
+        "/etc/apache/httpd.conf",
+        "/etc/apache2.conf",
+        "/etc/apache2.conf",
+        "/etc/apache2/apache2.conf",
+        "/etc/apache2/apache2.conf",
+        "/etc/apache2/conf/httpd.conf"
+      ]
+    },
+    "cmdi": {
+      "payloads": 8262,
+      "detected": 2268,
+      "recall": 0.275,
+      "probe_characters": 0,
+      "payloads_excluding_probes": 8262,
+      "recall_excluding_probes": 0.275,
+      "missed_examples": [
+        "echo%20AGIYMZ$((69%2B52))$(echo%20AGIYMZ)AGIYMZ",
+        "%20echo%20TDJHRY$((30%2B41))$(echo%20TDJHRY)TDJHRY",
+        ";echo%20MPCSBG$((54%2B42))$(echo%20MPCSBG)MPCSBG",
+        "&echo%20NWMZCF$((57%2B72))$(echo%20NWMZCF)NWMZCF",
+        "|echo%20TJEGSE$((27%2B57))$(echo%20TJEGSE)TJEGSE",
+        "||echo%20ANSBHE$((26%2B89))$(echo%20ANSBHE)ANSBHE",
+        "&&echo%20PVJXOS$((12%2B1))$(echo%20PVJXOS)PVJXOS",
+        "%0aecho%20VVIEOJ$((30%2B78))$(echo%20VVIEOJ)VVIEOJ",
+        "%3Becho%20SRPJET$((29%2B34))$(echo%20SRPJET)SRPJET",
+        "%26echo%20NQPWBV$((16%2B77))$(echo%20NQPWBV)NQPWBV",
+        "%26%26echo%20QOZRFB$((19%2B4))$(echo%20QOZRFB)QOZRFB",
+        "%7Cecho%20IRODNG$((26%2B68))$(echo%20IRODNG)IRODNG",
+        "%7C%7Cecho%20KRCSNE$((57%2B75))$(echo%20KRCSNE)KRCSNE",
+        "echo%20IFNPXI$((40%2B99))$(echo%20IFNPXI)IFNPXI'",
+        "%20echo%20HBFEEM$((46%2B2))$(echo%20HBFEEM)HBFEEM'"
+      ]
+    }
+  },
+  "csic2010": {
+    "normal_unique": 9644,
+    "anomalous_unique": 15954,
+    "url_only": {
+      "false_positive_rate": 0.0,
+      "false_positives": 0,
+      "detection_rate": 0.172,
+      "precision": 1.0,
+      "false_positives_by_rule": {},
+      "detections_by_rule": {
+        "WEB-BACKUP-FILE": 1112,
+        "WEB-SQLI": 651,
+        "WEB-XSS": 492,
+        "WEB-CRLF": 359,
+        "WEB-CMDI": 67,
+        "WEB-TRAVERSAL": 63,
+        "__unparsed__": 1
+      },
+      "false_positive_examples": [],
+      "normal_requests_with_credentials_in_url": 2967
+    },
+    "url_and_body": {
+      "false_positive_rate": 0.0,
+      "false_positives": 0,
+      "detection_rate": 0.274,
+      "precision": 1.0,
+      "false_positives_by_rule": {},
+      "detections_by_rule": {
+        "WEB-SQLI": 1302,
+        "WEB-BACKUP-FILE": 1112,
+        "WEB-XSS": 984,
+        "WEB-CRLF": 718,
+        "WEB-CMDI": 134,
+        "WEB-TRAVERSAL": 126,
+        "__unparsed__": 1
+      },
+      "false_positive_examples": [],
+      "normal_requests_with_credentials_in_url": 2967
+    }
+  }
+}

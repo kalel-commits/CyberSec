@@ -93,6 +93,53 @@ class AnthropicProvider:
         return text
 
 
+class GrokProvider:
+    """xAI Grok through its chat-completions endpoint with JSON-schema output."""
+    name = "grok"
+
+    def __init__(self, api_key: str | None = None, model: str | None = None, base_url: str | None = None):
+        self.api_key = api_key or settings.xai_api_key
+        if not self.api_key:
+            raise LLMError("XAI_API_KEY is not set")
+        self.model = model or settings.grok_model
+        self.base_url = (base_url or settings.xai_base_url).rstrip("/")
+
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        return httpx.post(f"{self.base_url}/chat/completions", json=body, timeout=settings.llm_timeout_s,
+                          headers={"Authorization": f"Bearer {self.api_key}"})
+
+    def generate(self, system: str, user: str, schema: dict[str, Any]) -> str:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": settings.llm_max_tokens,
+            "temperature": 0,
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "triage", "schema": schema, "strict": True}},
+        }
+        try:
+            r = self._post(body)
+            if r.status_code >= 400:
+                # Never echo the request (it carries the key); the error body is safe to show.
+                raise LLMError(f"Grok error {r.status_code}: {r.text[:200]}")
+            choice = r.json()["choices"][0]
+        except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+            raise LLMError(f"Grok call failed: {type(exc).__name__}") from exc
+        if choice.get("finish_reason") == "length":
+            raise LLMError("Grok response was cut off (max_tokens)")
+        content = (choice.get("message") or {}).get("content")
+        if not content:
+            raise LLMError("Grok returned no content")
+        return content
+
+    def available(self) -> bool:
+        try:
+            r = httpx.get(f"{self.base_url}/models", timeout=5, headers={"Authorization": f"Bearer {self.api_key}"})
+            return r.status_code == 200 and any(m.get("id") == self.model for m in r.json().get("data", []))
+        except (httpx.HTTPError, ValueError):
+            return False
+
+
 def get_provider(name: str | None = None) -> Provider | None:
     """Return the configured provider, or None for offline mode."""
     name = (name or settings.llm_provider).lower()
@@ -100,4 +147,6 @@ def get_provider(name: str | None = None) -> Provider | None:
         return OllamaProvider()
     if name == "anthropic":
         return AnthropicProvider()
+    if name == "grok":
+        return GrokProvider()
     return None

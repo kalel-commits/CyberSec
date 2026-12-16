@@ -25,10 +25,10 @@ The rule engine decides **what** was detected. The LLM only explains and priorit
 | Category | Detections |
 |---|---|
 | A01 Broken Access Control | Path traversal / LFI, SSRF (cloud metadata, internal hosts, `file://`) |
-| A02 Security Misconfiguration | `.env`, `.git`, config backups, `actuator`, scanners |
+| A02 Security Misconfiguration | `.env`, `.git`, config and backup files (`.bak`, `.old`, `~`), `actuator`, scanners |
 | A03 Software Supply Chain Failures | Log4Shell / JNDI (incl. obfuscated forms) |
 | A04 Cryptographic Failures | Passwords, tokens and API keys in URLs |
-| A05 Injection | SQLi, XSS, OS command injection, web shells |
+| A05 Injection | SQLi, XSS, OS command injection, CRLF / header injection, web shells |
 | A07 Authentication Failures | Brute force / credential stuffing, escalated when a login then succeeds |
 | A08 Software or Data Integrity Failures | Java / PHP deserialization payloads |
 | A10 Mishandling of Exceptional Conditions | Bursts of 5xx errors (fuzzing) |
@@ -52,16 +52,54 @@ Each alert is mapped to MITRE ATT&CK techniques (T1190, T1110, T1505.003, T1059.
 
 ## Results
 
-From `backend/eval/run_eval.py` on hand-labelled datasets in `backend/eval/datasets/`:
+### Real-world datasets (`backend/eval/run_external.py`)
+
+Public data from GitHub, pinned to exact commits. Every payload goes into a query parameter and must trigger the right rule.
+Bare probe characters such as `'`, `;` or `|` are excluded from recall, because they aren't attacks on their own.
+
+| Recall | Dev set: [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings) | **Held-out: [SecLists](https://github.com/danielmiessler/SecLists)** |
+|---|---|---|
+| SQL injection | 78.8% of 797 | **45.2% of 540** |
+| XSS | 97.9% of 238 | **90.0% of 2,721** |
+| Traversal / LFI | 50.2% of 1,008 | **49.8% of 1,725** |
+| Command injection | 45.4% of 513 | **27.5% of 8,262** |
+
+The rules were tuned by studying misses on the dev set only. The held-out set was never used for tuning, so **the held-out column is the fair estimate**.
+The gap (SQLi drops from 79% to 45%) is the main limitation of hand-written signatures, and the reason a learned detector is on the roadmap.
+
+[HTTP CSIC 2010](https://www.tic.itefi.csic.es/dataset/) contains e-commerce traffic labelled normal or anomalous. Results below are on unique requests:
+
+| | False positives (9,644 normal) | Detected (15,954 anomalous) | Precision |
+|---|---|---|---|
+| URL only (what an access log records) | **0.00%** | 17.2% | 100% |
+| URL + POST body (what a WAF sees) | **0.00%** | 27.4% | 100% |
+
+2,967 normal CSIC requests send a password in the URL. They are reported as an A04 hygiene finding, not counted as attacks.
+Most CSIC "anomalies" are malformed values or renamed parameters (`pwdA=`), which no signature can catch. Rules give precision; recall on anomalies needs a behavioural model.
+
+This evaluation already caught one regression: a broadened command-injection rule treated the `&` in `&pwd=` as a shell separator, which caused 1,000 false positives on CSIC normal traffic. It is now a unit test.
+
+### Hand-labelled datasets (`backend/eval/run_eval.py`)
 
 | Metric | Value |
 |---|---|
-| Detection precision / recall / F1 (66 requests) | 95.8% / 100% / 97.9% |
+| Detection precision / recall (66 requests) | 100% / 100% |
 | Retrieval hit@3 / MRR@5, BM25 only | 92% / 83.3% |
 | Retrieval hit@3 / MRR@5, hybrid (BM25 + dense) | 96% / 92% |
 | Prompt-injection detection / false-positive rate (16 + 16 strings) | 100% / 0% |
 
-The datasets are small and written by the author. Treat these as regression numbers, not benchmark claims. Path traversal's lower precision comes from double labels: `cat /etc/passwd` inside command injection also matches the traversal rule.
+These are small, author-written regression sets, not benchmark claims.
+
+### Reproduce
+
+```bash
+cd backend
+python eval/fetch_datasets.py    # ~37 MB into .data/datasets (gitignored), pinned commits
+python eval/run_external.py      # writes eval/results_external.json (shown in the UI)
+python eval/run_eval.py
+```
+
+On Windows, Defender blocks reading one PayloadsAllTheThings XSS list (`IntrudersXSS.txt`), so it's left out.
 
 ## Run it
 
@@ -85,6 +123,7 @@ Or run `npm run build` once, and the backend serves the UI at http://127.0.0.1:8
 Choose the model in `.env` (see `.env.example`):
 
 - `LLM_PROVIDER=ollama`: local and free; logs never leave the machine. Run `ollama pull qwen3.5` first.
+- `LLM_PROVIDER=grok`: xAI Grok with JSON-schema output. Set `XAI_API_KEY` (and optionally `GROK_MODEL`).
 - `LLM_PROVIDER=anthropic`: Claude (`claude-opus-5-5`) with JSON-schema output. Authenticate with `ant auth login` or set `ANTHROPIC_API_KEY`.
 - `LLM_PROVIDER=offline`: no model; triage built from rules and retrieved playbooks.
 
@@ -94,7 +133,7 @@ If the model is unreachable or a guard blocks its output, ThreatLens falls back 
 
 ```bash
 cd backend
-pytest -q                          # 40 tests: parser, rules, every guard, RAG, API
+pytest -q                          # 53 tests: parser, rules, every guard, RAG, providers, API
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```
@@ -108,16 +147,17 @@ backend/threatlens/
   rag/corpus/*.json       40 docs: OWASP Web, OWASP LLM, MITRE ATT&CK, playbooks (+ manifest)
   rag/index.py            BM25 + fastembed/Qdrant, Reciprocal Rank Fusion
   guard/                  injection, redact, integrity, output
-  llm/                    prompts, Ollama and Claude providers
+  llm/                    prompts, Ollama, Grok and Claude providers
   pipeline.py             retrieve -> redact -> spotlight -> generate -> validate
   api.py                  FastAPI
-backend/eval/             datasets and evaluation runner
+backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
 frontend/src/             React + TypeScript, plain CSS
 data/samples/access.log   53-line demo log with 14 attack types
 ```
 
 ## Roadmap
 
+- Learned request classifier (character n-grams or a small transformer) next to the rules, trained on CSIC and judged on the SecLists held-out set
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage

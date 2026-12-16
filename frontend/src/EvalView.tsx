@@ -1,7 +1,56 @@
 import { useEffect, useState } from "react";
-import { api, type Metrics } from "./api";
+import { api, type External as ExternalResults, type Metrics, type PayloadRecall } from "./api";
 
 const pct = (x?: number) => (x === undefined ? "–" : `${Math.round(x * 1000) / 10}%`);
+
+const CATEGORIES: [string, string][] = [["sqli", "SQL injection"], ["xss", "XSS"], ["traversal", "Traversal / LFI"], ["cmdi", "Command injection"]];
+
+function External({ e }: { e: ExternalResults }) {
+  const recall = (set: ExternalResults["payload_recall"], cat: string) => set[cat] as PayloadRecall | undefined;
+  const c = e.csic2010;
+  return (
+    <>
+      <h2>Real-world datasets</h2>
+      <p className="muted">
+        Rules were tuned on the dev set only. The held-out set was never looked at while writing rules,
+        so it is the fair estimate. Recall excludes bare probe characters such as <code>'</code> or <code>;</code>.
+      </p>
+      <table>
+        <thead><tr><th>Payload recall</th><th>Dev · PayloadsAllTheThings</th><th>Held-out · SecLists</th></tr></thead>
+        <tbody>
+          {CATEGORIES.map(([key, label]) => {
+            const dev = recall(e.payload_recall, key), held = recall(e.payload_recall_heldout, key);
+            return (
+              <tr key={key}>
+                <td>{label}</td>
+                <td>{dev ? `${pct(dev.recall_excluding_probes)} of ${dev.payloads_excluding_probes}` : "–"}</td>
+                <td>{held ? `${pct(held.recall_excluding_probes)} of ${held.payloads_excluding_probes}` : "–"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <table style={{ marginTop: 16 }}>
+        <thead><tr><th>CSIC 2010</th><th>False positives ({c.normal_unique} normal)</th><th>Detected ({c.anomalous_unique} anomalous)</th><th>Precision</th></tr></thead>
+        <tbody>
+          {(["url_only", "url_and_body"] as const).map((mode) => (
+            <tr key={mode}>
+              <td>{mode === "url_only" ? "URL only (access log)" : "URL + POST body (WAF view)"}</td>
+              <td>{pct(c[mode].false_positive_rate)}</td>
+              <td>{pct(c[mode].detection_rate)}</td>
+              <td>{pct(c[mode].precision)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted">
+        {c.url_only.normal_requests_with_credentials_in_url} normal CSIC requests send a password in the URL; these are reported as
+        an A04 hygiene finding, not counted as attacks. Most CSIC anomalies are malformed values or renamed parameters,
+        which signatures cannot catch.
+      </p>
+    </>
+  );
+}
 
 export default function EvalView() {
   const [m, setM] = useState<Metrics | null>(null);
@@ -30,6 +79,8 @@ export default function EvalView() {
         <div><div className="big">{pct(g.detection_rate)}</div><div className="muted">Injection caught ({g.attack_strings})</div></div>
         <div><div className="big">{pct(g.false_positive_rate)}</div><div className="muted">Injection false positives ({g.benign_strings})</div></div>
       </div>
+
+      {m.external && <External e={m.external} />}
 
       <h2>Retrieval</h2>
       <table>
