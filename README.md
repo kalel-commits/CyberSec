@@ -152,6 +152,12 @@ kept the verdict malicious/high, and cited only retrieved documents.
 
 If the model is unreachable or a guard blocks its output, ThreatLens falls back to the offline triage and tells the analyst why.
 
+### Deploy
+
+The `Dockerfile` builds the UI and API into one container (embedding model baked in, runs as non-root on `$PORT`).
+On [Render](https://render.com): **New → Blueprint**, pick this repo, and enter `GROQ_API_KEY` when asked (`render.yaml` sets the rest).
+The free instance sleeps when idle, and alerts reset on restart. That's fine for a demo, but anyone with the link can upload logs and use your LLM quota (capped by the rate limits).
+
 ## Tests and evaluation
 
 ```bash

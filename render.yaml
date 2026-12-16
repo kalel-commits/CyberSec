@@ -1,0 +1,17 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Dashboard -> New -> Blueprint -> pick this repo. Render asks for GROQ_API_KEY (never committed).
+services:
+  - type: web
+    name: threatlens
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: LLM_PROVIDER
+        value: groq
+      - key: GROQ_API_KEY
+        sync: false
+      # If the free 512 MB instance runs out of memory, set this to 0 (BM25-only retrieval).
+      - key: DENSE_RETRIEVAL
+        value: "1"
