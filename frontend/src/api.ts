@@ -42,13 +42,26 @@ export interface Alert {
   evidence: string[];
   statuses: number[];
   guard_findings: GuardFinding[];
+  details?: string[];
   status: "new" | "triaged" | "confirmed" | "false_positive";
   triage: Triage | null;
+}
+
+export interface BaselineInfo {
+  learned: boolean;
+  requests?: number;
+  paths?: number;
+  parameters?: number;
+  judged_parameters?: number;
+  learned_at?: string | null;
+  used?: number;
+  skipped?: number;
 }
 
 export interface Health {
   provider: { name: string; model: string; available?: boolean };
   knowledge_base: { documents: number; retrieval: string; integrity_problems: string[] };
+  baseline?: BaselineInfo;
 }
 
 export interface KbDoc {
@@ -77,6 +90,11 @@ export const api = {
     return call<{ new_alerts: number }>("/api/ingest", { method: "POST", body: form });
   },
   clear: () => call("/api/alerts", { method: "DELETE" }),
+  learnBaseline: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return call<BaselineInfo>("/api/baseline", { method: "POST", body: form });
+  },
   triage: (id: string) => call<Alert>(`/api/alerts/${id}/triage`, { method: "POST" }),
   decide: (id: string, decision: "confirmed" | "false_positive") =>
     call<Alert>(`/api/alerts/${id}/decision`, {
@@ -101,6 +119,7 @@ export interface Metrics {
   retrieval?: Record<string, { queries?: number; "hit@3"?: number; "mrr@5"?: number; error?: string }>;
   injection_guard?: { attack_strings: number; benign_strings: number; detection_rate: number; false_positive_rate: number };
   external?: External;
+  ml?: MlResults;
 }
 
 export interface PayloadRecall {
@@ -124,4 +143,15 @@ export interface External {
   payload_recall: Record<string, PayloadRecall | string[]>;
   payload_recall_heldout: Record<string, PayloadRecall | string[]>;
   csic2010: { normal_unique: number; anomalous_unique: number; url_only: CsicMode; url_and_body: CsicMode };
+}
+
+export interface Scores { tp: number; fp: number; tn: number; fn: number; precision: number; recall: number; f1: number; accuracy: number; specificity: number }
+
+export interface MlResults {
+  generated_at: string;
+  split: Record<string, number>;
+  baseline: { requests: number; parameters: number };
+  csic_test: Record<"url_and_body" | "url_only", { rules: Scores; baseline: Scores; rules_plus_baseline: Scores }>;
+  heldout_payloads: { recall: { rules: number; baseline: number; rules_plus_baseline: number } };
+  supervised_comparison?: { model: string; url_and_body: Scores; url_only: Scores; heldout_payload_recall: number };
 }

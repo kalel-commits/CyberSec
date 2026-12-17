@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import BACKEND_DIR, REPO_DIR, settings
-from .detect.owasp_rules import detect
+from .detect.baseline import Baseline
+from .detect.owasp_rules import detect, learn_baseline
 from .ingest.parser import parse_lines
 from .llm.providers import LLMError, get_provider
 from .models import Alert
@@ -23,8 +24,10 @@ from .rag.index import KnowledgeBase
 from .store import AlertStore
 
 SAMPLE_LOG = REPO_DIR / "data" / "samples" / "access.log"
+SAMPLE_NORMAL = REPO_DIR / "data" / "samples" / "normal_traffic.log"
 EVAL_RESULTS = BACKEND_DIR / "eval" / "results.json"
 EXTERNAL_RESULTS = BACKEND_DIR / "eval" / "results_external.json"
+ML_RESULTS = BACKEND_DIR / "eval" / "results_ml.json"
 FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 
 state: dict = {}
@@ -35,6 +38,10 @@ async def lifespan(_: FastAPI):
     state["kb"] = KnowledgeBase.load()
     state["store"] = AlertStore(settings.data_dir / "threatlens.db")
     state["provider_error"] = None
+    try:
+        state["baseline"] = Baseline.load(_baseline_path())
+    except (ValueError, KeyError, json.JSONDecodeError):  # corrupt or foreign file: start without one
+        state["baseline"] = None
     try:
         state["provider"] = get_provider()
     except (LLMError, ImportError) as exc:  # e.g. LLM_PROVIDER=grok without XAI_API_KEY
@@ -70,9 +77,25 @@ async def rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
+def _baseline_path():
+    return settings.data_dir / "baseline.json"
+
+
+def _baseline_info() -> dict:
+    b = state.get("baseline")
+    return {"learned": False} if b is None else {"learned": True, **b.summary()}
+
+
+def _learn_text(text: str) -> dict:
+    baseline, used, skipped = learn_baseline(list(parse_lines(text.splitlines())), state.get("baseline"))
+    baseline.save(_baseline_path())
+    state["baseline"] = baseline
+    return {**_baseline_info(), "used": used, "skipped": skipped}
+
+
 def _ingest_text(text: str) -> dict:
     events = list(parse_lines(text.splitlines()))
-    alerts = detect(events, max_evidence=settings.max_evidence_lines)
+    alerts = detect(events, max_evidence=settings.max_evidence_lines, baseline=state.get("baseline"))
     added = state["store"].upsert_many(alerts)
     return {"lines": len(text.splitlines()), "parsed": len(events), "alerts": len(alerts), "new_alerts": added}
 
@@ -85,7 +108,7 @@ def health():
         info["available"] = provider.available()
     if state["provider_error"]:
         info["error"] = state["provider_error"]
-    return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status()}
+    return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status(), "baseline": _baseline_info()}
 
 
 @app.post("/api/ingest")
@@ -98,7 +121,30 @@ async def ingest(file: UploadFile):
 
 @app.post("/api/ingest/sample")
 def ingest_sample():
+    if state.get("baseline") is None:  # demo: learn the shop's normal week first, as a real deployment would
+        _learn_text(SAMPLE_NORMAL.read_text(encoding="utf-8"))
     return _ingest_text(SAMPLE_LOG.read_text(encoding="utf-8"))
+
+
+@app.get("/api/baseline")
+def get_baseline():
+    return _baseline_info()
+
+
+@app.post("/api/baseline")
+async def learn_from_upload(file: UploadFile):
+    """Learn normal traffic from a log (attacks and error responses in it are left out)."""
+    data = await file.read(settings.max_upload_bytes + 1)
+    if len(data) > settings.max_upload_bytes:
+        raise HTTPException(413, f"File larger than {settings.max_upload_bytes} bytes")
+    return _learn_text(data.decode("utf-8", errors="replace"))
+
+
+@app.delete("/api/baseline")
+def reset_baseline():
+    state["baseline"] = None
+    _baseline_path().unlink(missing_ok=True)
+    return _baseline_info()
 
 
 @app.get("/api/alerts", response_model=list[Alert])
@@ -169,6 +215,8 @@ def metrics():
         for mode in ("url_only", "url_and_body"):  # examples are long; the UI only needs numbers
             external.get("csic2010", {}).get(mode, {}).pop("false_positive_examples", None)
         out["external"] = external
+    if ML_RESULTS.exists():
+        out["ml"] = json.loads(ML_RESULTS.read_text(encoding="utf-8"))
     return out
 
 

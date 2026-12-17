@@ -63,7 +63,8 @@ button.link { border: none; padding: 0; background: none; color: var(--text); te
 
 main { flex: 1; display: grid; grid-template-columns: 360px 1fr; min-height: 0; }
 aside { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-.toolbar { display: flex; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+.toolbar button { white-space: nowrap; }
 .list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
 .row {
   display: flex; align-items: center; gap: 10px;

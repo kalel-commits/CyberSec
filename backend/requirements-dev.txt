@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest>=8
 pip-audit>=2.7
+scikit-learn>=1.5

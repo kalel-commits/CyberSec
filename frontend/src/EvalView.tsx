@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type External as ExternalResults, type Metrics, type PayloadRecall } from "./api";
+import { api, type External as ExternalResults, type Metrics, type MlResults, type PayloadRecall, type Scores } from "./api";
 
 const pct = (x?: number) => (x === undefined ? "–" : `${Math.round(x * 1000) / 10}%`);
 
@@ -52,6 +52,40 @@ function External({ e }: { e: ExternalResults }) {
   );
 }
 
+function Ml({ r }: { r: MlResults }) {
+  const row = (label: string, s: Scores) => (
+    <tr key={label}><td>{label}</td><td>{pct(s.precision)}</td><td>{pct(s.recall)}</td><td>{pct(s.f1)}</td><td>{s.fp}</td></tr>
+  );
+  const sup = r.supervised_comparison;
+  return (
+    <>
+      <h2>Learned baseline (ML)</h2>
+      <p className="muted">
+        Learns each parameter's normal characters, length and values from normal traffic only, then flags requests
+        that don't fit. CSIC 2010 split 60/20/20; learned on train, tuned on validation, scored once on the test split
+        ({r.split.test_normal} normal, {r.split.test_anomalous} anomalous).
+      </p>
+      {(["url_and_body", "url_only"] as const).map((mode) => (
+        <table key={mode} style={{ marginTop: 12 }}>
+          <thead><tr><th>{mode === "url_only" ? "URL only (access log)" : "URL + POST body"}</th><th>Precision</th><th>Recall</th><th>F1</th><th>False positives</th></tr></thead>
+          <tbody>
+            {row("Rules", r.csic_test[mode].rules)}
+            {row("Baseline", r.csic_test[mode].baseline)}
+            {row("Rules + baseline", r.csic_test[mode].rules_plus_baseline)}
+            {sup && row("Supervised model (comparison)", sup[mode])}
+          </tbody>
+        </table>
+      ))}
+      <p className="muted">
+        Held-out SecLists payloads placed in a real request parameter: rules {pct(r.heldout_payloads.recall.rules)},
+        rules + baseline {pct(r.heldout_payloads.recall.rules_plus_baseline)}
+        {sup && <>, supervised model {pct(sup.heldout_payload_recall)}</>}. The supervised model is not shipped: at zero false
+        positives it catches far less than the baseline.
+      </p>
+    </>
+  );
+}
+
 export default function EvalView() {
   const [m, setM] = useState<Metrics | null>(null);
 
@@ -80,6 +114,7 @@ export default function EvalView() {
         <div><div className="big">{pct(g.false_positive_rate)}</div><div className="muted">Injection false positives ({g.benign_strings})</div></div>
       </div>
 
+      {m.ml && <Ml r={m.ml} />}
       {m.external && <External e={m.external} />}
 
       <h2>Retrieval</h2>

@@ -54,6 +54,15 @@ export default function AlertDetail({ alert, onChange }: { alert: Alert; onChang
         {alert.first_seen && <div><dt>Seen</dt><dd>{alert.first_seen.replace("T", " ").slice(0, 19)}</dd></div>}
       </dl>
 
+      {alert.details && alert.details.length > 0 && (
+        <>
+          <h2>Why it was flagged</h2>
+          <ul className="findings">
+            {alert.details.map((d) => <li key={d}>{d}</li>)}
+          </ul>
+        </>
+      )}
+
       <h2>Evidence</h2>
       <pre className="evidence">{alert.evidence.join("\n")}</pre>
       <Findings items={alert.guard_findings} />

@@ -53,5 +53,6 @@ class Alert(BaseModel):
     evidence: list[str]
     statuses: list[int]
     guard_findings: list[GuardFinding] = Field(default_factory=list)
+    details: list[str] = Field(default_factory=list)  # e.g. why the baseline flagged it
     status: Literal["new", "triaged", "confirmed", "false_positive"] = "new"
     triage: Triage | None = None

@@ -1,0 +1,141 @@
+"""Learned behavioural baseline: what each parameter of a site normally looks like.
+
+Anomaly detection in the style of Kruegel & Vigna (2003): learn, from normal traffic only, the character
+classes, length and (for small sets) the exact values of every (path, parameter) pair. A request whose
+values break that profile is flagged. It needs no attack examples, so it catches malformed values and
+tampering that no signature describes; the price is that it must first learn the site's normal traffic.
+
+Stored as plain JSON (never pickle), so loading a baseline can't execute code.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qsl
+
+from ..ingest.parser import decode
+
+MIN_OBSERVATIONS = 20   # a parameter seen fewer times is not judged: too little evidence of "normal"
+ENUM_MAX_VALUES = 10    # parameters with at most this many distinct values are treated as a fixed list...
+ENUM_MIN_OBS = 30       # ...once seen at least this often
+LENGTH_FACTOR = 1.5     # longer than 1.5x the longest normal value (and > 8 chars) is anomalous
+MAX_NAME = 40           # parameter names are attacker-controlled: shown truncated
+
+
+def char_class(ch: str) -> str:
+    if ch.isdigit():
+        return "9"
+    if ch.isalpha():
+        return "a" if ch.isascii() else "u"
+    return ch  # every symbol is its own class: ' ( ) < > ; are exactly what matters
+
+
+def split_request(path_with_query: str, body: str = "") -> tuple[str, list[tuple[str, str]]]:
+    path, _, query = path_with_query.partition("?")
+    source = query + ("&" + body if body else "")
+    return path, [(k, decode(v)) for k, v in parse_qsl(source, keep_blank_values=True)]
+
+
+@dataclass
+class ParamStats:
+    count: int = 0
+    classes: set[str] = field(default_factory=set)
+    max_len: int = 0
+    values: set[str] | None = field(default_factory=set)  # kept only while small (enum candidates)
+
+    def add(self, value: str) -> None:
+        self.count += 1
+        self.classes |= {char_class(c) for c in value}
+        self.max_len = max(self.max_len, len(value))
+        if self.values is not None:
+            self.values.add(value)
+            if len(self.values) > ENUM_MAX_VALUES:
+                self.values = None  # free-form parameter, stop tracking values
+
+
+class Baseline:
+    def __init__(self) -> None:
+        self.paths: dict[str, int] = {}
+        self.params: dict[str, dict[str, ParamStats]] = {}
+        self.requests = 0
+        self.learned_at: str | None = None
+
+    # ---- learning -------------------------------------------------------------------------
+    def learn(self, path_with_query: str, body: str = "") -> None:
+        path, params = split_request(path_with_query, body)
+        self.requests += 1
+        self.paths[path] = self.paths.get(path, 0) + 1
+        per_path = self.params.setdefault(path, {})
+        for name, value in params:
+            per_path.setdefault(name, ParamStats()).add(value)
+        self.learned_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    # ---- checking -------------------------------------------------------------------------
+    def check(self, path_with_query: str, body: str = "") -> list[str]:
+        """Reasons the request falls outside the baseline; empty if it fits (or isn't judged)."""
+        path, params = split_request(path_with_query, body)
+        if self.paths.get(path, 0) < MIN_OBSERVATIONS:
+            return []  # unknown or rarely seen page: not enough evidence (new pages are normal)
+        known = self.params.get(path, {})
+        reasons: list[str] = []
+        for name, value in params:
+            shown = name[:MAX_NAME]
+            stats = known.get(name)
+            if stats is None:
+                reasons.append(f"parameter '{shown}' never seen on {path[:60]}")
+                continue
+            if stats.count < MIN_OBSERVATIONS:
+                continue
+            new = sorted({char_class(c) for c in value} - stats.classes)
+            if new:
+                kinds = " ".join("letters" if c == "a" else "digits" if c == "9" else
+                                 "non-ASCII letters" if c == "u" else repr(c) for c in new)
+                reasons.append(f"parameter '{shown}': characters never seen in normal traffic: {kinds}")
+            if len(value) > max(8, stats.max_len * LENGTH_FACTOR):
+                reasons.append(f"parameter '{shown}': much longer than normal (normal maximum {stats.max_len} character{'s' if stats.max_len != 1 else ''})")
+            if (stats.values is not None and stats.count >= ENUM_MIN_OBS and value not in stats.values):
+                reasons.append(f"parameter '{shown}': value outside its {len(stats.values)} known values")
+        return reasons
+
+    # ---- persistence ----------------------------------------------------------------------
+    def summary(self) -> dict:
+        return {"requests": self.requests, "paths": len(self.paths),
+                "parameters": sum(len(p) for p in self.params.values()),
+                "judged_parameters": sum(s.count >= MIN_OBSERVATIONS for p in self.params.values() for s in p.values()),
+                "learned_at": self.learned_at}
+
+    def to_dict(self) -> dict:
+        return {
+            "version": 1, "requests": self.requests, "learned_at": self.learned_at, "paths": self.paths,
+            "params": {path: {name: {"count": s.count, "classes": sorted(s.classes), "max_len": s.max_len,
+                                     "values": sorted(s.values) if s.values is not None else None}
+                              for name, s in ps.items()} for path, ps in self.params.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Baseline":
+        if data.get("version") != 1:
+            raise ValueError("unsupported baseline version")
+        b = cls()
+        b.requests, b.learned_at = int(data["requests"]), data.get("learned_at")
+        b.paths = {str(k): int(v) for k, v in data["paths"].items()}
+        for path, ps in data["params"].items():
+            b.params[path] = {
+                name: ParamStats(int(s["count"]), set(s["classes"]), int(s["max_len"]),
+                                 set(s["values"]) if s["values"] is not None else None)
+                for name, s in ps.items()}
+        return b
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.to_dict()), encoding="utf-8")
+        tmp.replace(path)
+
+    @classmethod
+    def load(cls, path: Path) -> "Baseline | None":
+        if not path.exists():
+            return None
+        return cls.from_dict(json.loads(path.read_text(encoding="utf-8")))

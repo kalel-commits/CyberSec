@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from ..guard import injection
+from .baseline import Baseline
 from ..ingest.parser import LogEvent
 from ..models import SEVERITY_RANK, Alert, GuardFinding, Severity
 
@@ -104,6 +105,7 @@ class _Bucket:
     ip: str
     events: list[LogEvent] = field(default_factory=list)
     findings: dict[str, GuardFinding] = field(default_factory=dict)
+    details: list[str] = field(default_factory=list)
 
 
 def _field_text(event: LogEvent, which: str) -> str:
@@ -130,7 +132,24 @@ def _in_window(events: list[LogEvent], threshold: int) -> bool:
     return False
 
 
-def detect(events: list[LogEvent], max_evidence: int = 8) -> list[Alert]:
+def signature_hit(event: LogEvent) -> bool:
+    return any(r.pattern.search(_field_text(event, r.field)) for r in SIGNATURES)
+
+
+def learn_baseline(events: list[LogEvent], baseline: Baseline | None = None) -> tuple[Baseline, int, int]:
+    """Learn normal traffic. Requests that match a signature, carry prompt injection, or got an error
+    response are left out, so attacks in the learning window don't become "normal"."""
+    baseline = baseline or Baseline()
+    used = 0
+    for ev in events:
+        if ev.status >= 400 or signature_hit(ev) or injection.scan_finding(ev.inspect_text):
+            continue
+        baseline.learn(ev.path)
+        used += 1
+    return baseline, used, len(events) - used
+
+
+def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | None = None) -> list[Alert]:
     buckets: dict[tuple[str, str], _Bucket] = {}
     failed_logins: dict[str, list[LogEvent]] = defaultdict(list)
     successful_logins: dict[str, list[LogEvent]] = defaultdict(list)
@@ -157,6 +176,16 @@ def detect(events: list[LogEvent], max_evidence: int = 8) -> list[Alert]:
                 b.severity = _raise(rule.severity)
                 b.title = rule.title + " (successful response)"
             matched.append(b)
+
+        # Learned baseline: only for requests no signature explains (signatures are more specific).
+        if baseline is not None and not hit_ids:
+            reasons = baseline.check(ev.path)
+            if reasons:
+                b = bucket("ML-BASELINE", "Request outside the learned baseline (possible injection or tampering)",
+                           A05, ("T1190",), "medium", ev.ip)
+                b.events.append(ev)
+                b.details.extend(r for r in reasons if r not in b.details)
+                matched.append(b)
 
         if injected:
             b = bucket("LLM-INJECTION", "Prompt injection aimed at AI analysis", LLM01, ("T1562",), "high", ev.ip)
@@ -205,6 +234,7 @@ def detect(events: list[LogEvent], max_evidence: int = 8) -> list[Alert]:
             evidence=[e.raw for e in evs[:max_evidence]],
             statuses=sorted({e.status for e in evs}),
             guard_findings=list(b.findings.values()),
+            details=b.details[:8],
         ))
     alerts.sort(key=lambda a: (-SEVERITY_RANK[a.severity], a.first_seen or ""))
     return alerts

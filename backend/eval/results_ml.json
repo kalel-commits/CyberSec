@@ -1,0 +1,223 @@
+{
+  "generated_at": "2026-12-17T08:54:07+00:00",
+  "split": {
+    "seed": 42,
+    "train_normal": 5786,
+    "validation_normal": 1929,
+    "test_normal": 1929,
+    "train_anomalous": 9572,
+    "validation_anomalous": 3191,
+    "test_anomalous": 3191
+  },
+  "baseline": {
+    "requests": 5786,
+    "paths": 21,
+    "parameters": 41,
+    "judged_parameters": 39,
+    "learned_at": "2026-12-17T08:54:05+00:00"
+  },
+  "csic_test": {
+    "url_and_body": {
+      "rules": {
+        "tp": 865,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 2326,
+        "precision": 1.0,
+        "recall": 0.2711,
+        "f1": 0.4265,
+        "accuracy": 0.5457,
+        "specificity": 1.0
+      },
+      "baseline": {
+        "tp": 2586,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 605,
+        "precision": 1.0,
+        "recall": 0.8104,
+        "f1": 0.8953,
+        "accuracy": 0.8818,
+        "specificity": 1.0
+      },
+      "rules_plus_baseline": {
+        "tp": 2878,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 313,
+        "precision": 1.0,
+        "recall": 0.9019,
+        "f1": 0.9484,
+        "accuracy": 0.9389,
+        "specificity": 1.0
+      }
+    },
+    "url_only": {
+      "rules": {
+        "tp": 542,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 2649,
+        "precision": 1.0,
+        "recall": 0.1699,
+        "f1": 0.2904,
+        "accuracy": 0.4826,
+        "specificity": 1.0
+      },
+      "baseline": {
+        "tp": 1300,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 1891,
+        "precision": 1.0,
+        "recall": 0.4074,
+        "f1": 0.5789,
+        "accuracy": 0.6307,
+        "specificity": 1.0
+      },
+      "rules_plus_baseline": {
+        "tp": 1552,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 1639,
+        "precision": 1.0,
+        "recall": 0.4864,
+        "f1": 0.6544,
+        "accuracy": 0.6799,
+        "specificity": 1.0
+      }
+    }
+  },
+  "csic_validation": {
+    "url_and_body": {
+      "rules": {
+        "tp": 857,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 2334,
+        "precision": 1.0,
+        "recall": 0.2686,
+        "f1": 0.4234,
+        "accuracy": 0.5441,
+        "specificity": 1.0
+      },
+      "baseline": {
+        "tp": 2543,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 648,
+        "precision": 1.0,
+        "recall": 0.7969,
+        "f1": 0.887,
+        "accuracy": 0.8734,
+        "specificity": 1.0
+      },
+      "rules_plus_baseline": {
+        "tp": 2846,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 345,
+        "precision": 1.0,
+        "recall": 0.8919,
+        "f1": 0.9429,
+        "accuracy": 0.9326,
+        "specificity": 1.0
+      }
+    },
+    "url_only": {
+      "rules": {
+        "tp": 538,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 2653,
+        "precision": 1.0,
+        "recall": 0.1686,
+        "f1": 0.2885,
+        "accuracy": 0.4818,
+        "specificity": 1.0
+      },
+      "baseline": {
+        "tp": 1276,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 1915,
+        "precision": 1.0,
+        "recall": 0.3999,
+        "f1": 0.5713,
+        "accuracy": 0.626,
+        "specificity": 1.0
+      },
+      "rules_plus_baseline": {
+        "tp": 1547,
+        "fp": 0,
+        "tn": 1929,
+        "fn": 1644,
+        "precision": 1.0,
+        "recall": 0.4848,
+        "f1": 0.653,
+        "accuracy": 0.6789,
+        "specificity": 1.0
+      }
+    }
+  },
+  "heldout_payloads": {
+    "note": "SecLists payloads (never used for tuning) placed in one query parameter of a real CSIC test request",
+    "recall": {
+      "rules": 0.4038,
+      "baseline": 0.9969,
+      "rules_plus_baseline": 0.9982
+    },
+    "by_category": {
+      "sqli": {
+        "payloads": 530,
+        "rules": 0.4623,
+        "baseline": 0.983,
+        "rules_plus_baseline": 0.983
+      },
+      "xss": {
+        "payloads": 1569,
+        "rules": 0.8591,
+        "baseline": 1.0,
+        "rules_plus_baseline": 1.0
+      },
+      "traversal": {
+        "payloads": 1009,
+        "rules": 0.6571,
+        "baseline": 0.9742,
+        "rules_plus_baseline": 0.9891
+      },
+      "cmdi": {
+        "payloads": 8262,
+        "rules": 0.2826,
+        "baseline": 1.0,
+        "rules_plus_baseline": 1.0
+      }
+    }
+  },
+  "supervised_comparison": {
+    "model": "char 1-5-gram logistic regression, zero-FP threshold on validation",
+    "url_and_body": {
+      "tp": 560,
+      "fp": 0,
+      "tn": 1929,
+      "fn": 2631,
+      "precision": 1.0,
+      "recall": 0.1755,
+      "f1": 0.2986,
+      "accuracy": 0.4861,
+      "specificity": 1.0
+    },
+    "url_only": {
+      "tp": 420,
+      "fp": 0,
+      "tn": 1929,
+      "fn": 2771,
+      "precision": 1.0,
+      "recall": 0.1316,
+      "f1": 0.2326,
+      "accuracy": 0.4588,
+      "specificity": 1.0
+    },
+    "heldout_payload_recall": 0.5531
+  }
+}

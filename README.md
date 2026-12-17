@@ -7,8 +7,8 @@ A RAG-powered SOC assistant for web attacks. It reads web server access logs, de
 ## How it works
 
 ```
-access.log ─► parser ─► OWASP rule engine ─► alerts (SQLite)
-                              │
+access.log ─► parser ─► OWASP rule engine ──────────────► alerts (SQLite)
+                              │        └─ no signature? ─► learned baseline (ML) ─┘
                               └─ prompt-injection scan on attacker-controlled fields
 analyst clicks "Run triage":
   alert ─► retrieval query (trusted fields only)
@@ -18,7 +18,11 @@ analyst clicks "Run triage":
         ─► triage shown with sources ─► analyst confirms or dismisses
 ```
 
-The rule engine decides **what** was detected. The LLM only explains and prioritises. That way, a manipulated or hallucinating model can't hide an attack.
+Two detectors, two kinds of evidence: **signatures** recognise known attack shapes; the **learned baseline** knows
+what each parameter of *this* site normally looks like (characters, length, allowed values), learned from normal
+traffic only, and flags requests that don't fit, with the reason ("parameter 'qty': much longer than normal").
+
+The detectors decide **what** was detected. The LLM only explains and prioritises. That way, a manipulated or hallucinating model can't hide an attack.
 
 ## OWASP Top 10 (2025): what it detects
 
@@ -51,6 +55,31 @@ Each alert is mapped to MITRE ATT&CK techniques (T1190, T1110, T1505.003, T1059.
 | LLM10 Unbounded Consumption | Per-client rate limits, upload cap, evidence caps, timeouts, max tokens | `api.py`, `config.py` |
 
 ## Results
+
+### Learned baseline vs rules (`backend/eval/run_ml_eval.py`)
+
+CSIC 2010 split 60/20/20 (seed 42). The baseline learns from the **train** normal requests only (it never sees an
+attack), its constants were set by looking at **validation** only, and the **test** split was scored once.
+
+| CSIC test split (1,929 normal / 3,191 attacks) | Precision | Recall | F1 | False positives |
+|---|---|---|---|---|
+| Rules, URL + body | 1.000 | 0.271 | 0.426 | 0 |
+| **Rules + baseline, URL + body** | **1.000** | **0.902** | **0.948** | **0** |
+| Rules, URL only (access log) | 1.000 | 0.170 | 0.290 | 0 |
+| **Rules + baseline, URL only** | **1.000** | **0.486** | **0.654** | **0** |
+| Supervised char n-gram model, URL + body (comparison) | 1.000 | 0.176 | 0.299 | 0 |
+
+Validation and test agree within about one point, so the constants aren't overfitted to the test data.
+The supervised model (logistic regression on character 1–5-grams, threshold set for zero false positives on
+validation) was the first thing tried; at zero false positives it catches far less, so it isn't shipped.
+URL-only recall is capped because POST bodies never reach an access log.
+
+Held-out SecLists payloads placed in a real query parameter of a test request: rules 40.4%, rules + baseline 99.8%.
+That figure is optimistic by design (the payload lands in a well-learned parameter); the CSIC numbers are the fair ones.
+
+Limits: the baseline needs a learning period of normal traffic per site, judges only pages and parameters seen at
+least 20 times, and a legitimate new kind of value (say, a name with an apostrophe) would be flagged until relearned.
+It is stored as plain JSON, never pickle, so loading a baseline can't run code.
 
 ### Real-world datasets (`backend/eval/run_external.py`)
 
@@ -114,6 +143,7 @@ cd backend
 python eval/fetch_datasets.py    # ~37 MB into .data/datasets (gitignored), pinned commits
 python eval/run_external.py      # writes eval/results_external.json (shown in the UI)
 python eval/run_eval.py
+python eval/run_ml_eval.py       # learned baseline vs rules (+ supervised comparison); needs scikit-learn
 python eval/run_triage_eval.py   # needs a real LLM_PROVIDER; writes eval/results_triage.json
 ```
 
@@ -162,7 +192,7 @@ The free instance sleeps when idle, and alerts reset on restart. That's fine for
 
 ```bash
 cd backend
-pytest -q                          # 56 tests: parser, rules, every guard, RAG, providers, API
+pytest -q                          # 73 tests: parser, rules, every guard, RAG, providers, API
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```
@@ -173,6 +203,7 @@ python -m threatlens.guard.integrity --write   # after an intended knowledge-bas
 backend/threatlens/
   ingest/parser.py        combined log format, recursive URL decoding
   detect/owasp_rules.py   OWASP Top 10 signatures + brute-force / error-burst correlation
+  detect/baseline.py      learned per-parameter baseline (anomaly detection, JSON storage)
   rag/corpus/*.json       40 docs: OWASP Web, OWASP LLM, MITRE ATT&CK, playbooks (+ manifest)
   rag/index.py            BM25 + fastembed/Qdrant, Reciprocal Rank Fusion
   guard/                  injection, redact, integrity, output
@@ -182,11 +213,12 @@ backend/threatlens/
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
 frontend/src/             React + TypeScript, plain CSS
 data/samples/access.log   53-line demo log with 14 attack types
+data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" learns the baseline from it
 ```
 
 ## Roadmap
 
-- Learned request classifier (character n-grams or a small transformer) next to the rules, trained on CSIC and judged on the SecLists held-out set
+- Live log agent with per-site keys, automatic baseline learning, live dashboard and Discord/Slack/email alerts (design in `docs/superpowers/specs/`)
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage

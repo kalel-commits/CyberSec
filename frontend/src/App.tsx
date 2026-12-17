@@ -13,8 +13,10 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const baselineInput = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
+    api.health().then(setHealth).catch(() => undefined);
     try {
       const list = await api.alerts();
       setAlerts(list);
@@ -59,6 +61,10 @@ export default function App() {
               <span className={health.provider.available === false ? "dot off" : "dot on"} />
               {health.provider.name}
               {health.provider.available === false && " (model not loaded, using rules)"} · {health.knowledge_base.documents} docs · {health.knowledge_base.retrieval}
+              {" · "}
+              {health.baseline?.learned
+                ? <span title={`Learned ${health.baseline.learned_at ?? ""}`}>baseline: {health.baseline.requests?.toLocaleString()} requests</span>
+                : "no baseline"}
             </>
           )}
         </div>
@@ -74,11 +80,15 @@ export default function App() {
             <div className="toolbar">
               <button disabled={busy} onClick={() => run(api.loadSample)}>Load sample</button>
               <button disabled={busy} onClick={() => fileInput.current?.click()}>Upload log</button>
+              <button className="quiet" disabled={busy} title="Learn what normal traffic looks like from a log of ordinary browsing"
+                onClick={() => baselineInput.current?.click()}>Learn baseline</button>
               <button className="quiet" disabled={busy || !alerts.length} onClick={() => run(async () => { await api.clear(); setSelectedId(null); })}>
                 Clear
               </button>
               <input ref={fileInput} type="file" accept=".log,.txt" hidden
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) run(() => api.upload(f)); e.target.value = ""; }} />
+              <input ref={baselineInput} type="file" accept=".log,.txt" hidden
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) run(() => api.learnBaseline(f)); e.target.value = ""; }} />
             </div>
             {alerts.length === 0 ? (
               <p className="empty">No alerts yet. Load the sample log or upload an Nginx/Apache access log.</p>
