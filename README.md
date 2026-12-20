@@ -240,6 +240,15 @@ kept the verdict malicious/high, and cited only retrieved documents.
 
 If the model is unreachable or a guard blocks its output, ThreatLens falls back to the offline triage and tells the analyst why.
 
+Storage: alerts and the learned baseline live in a database.
+
+- `DATABASE_URL` unset: a SQLite file, `threatlens.db` in `THREATLENS_DATA` (default `.data/`). Good for local runs.
+- `DATABASE_URL=postgresql://user:password@host/db`: Postgres, for production. `postgres://` URLs are accepted, and
+  `sslmode=require` is added for any non-local host. `DB_POOL_MAX` (default 4) caps connections, since free plans limit them.
+- The schema is created and upgraded automatically on start-up (numbered migrations; two instances starting together
+  take turns). An existing `.data/threatlens.db` keeps its alerts, and an old `baseline.json` is imported once.
+- If the database can't be reached, start-up stops with an error that names the host but never the password.
+
 ### Deploy
 
 The `Dockerfile` builds the UI and API into one container (embedding model baked in, runs as non-root on `$PORT`).
@@ -250,7 +259,11 @@ The free instance sleeps when idle, and alerts reset on restart. That's fine for
 
 ```bash
 cd backend
-pytest -q                          # 77 tests: parser, rules, every guard, RAG, providers, API
+pytest -q                          # 103 tests: parser, rules, every guard, RAG, providers, database, API
+
+# the same suite against Postgres (the database's tables are dropped: use a throwaway one)
+docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
+TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres pytest -q
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```
@@ -267,6 +280,8 @@ backend/threatlens/
   guard/                  injection, redact, integrity, output
   llm/                    prompts, Ollama, Groq, Grok and Claude providers
   pipeline.py             retrieve -> redact -> spotlight -> generate -> validate
+  db/                     SQLite/Postgres access and schema migrations
+  store.py                alerts and baselines in the database
   api.py                  FastAPI
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
 frontend/src/             React + TypeScript, plain CSS
