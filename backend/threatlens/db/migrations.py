@@ -16,6 +16,20 @@ MIGRATIONS: list[Migration] = [
     # IF NOT EXISTS: databases created before migrations existed already have this table, with their alerts.
     (1, "alerts", ["CREATE TABLE IF NOT EXISTS alerts (id TEXT PRIMARY KEY, data TEXT NOT NULL)"]),
     (2, "baselines", ["CREATE TABLE baselines (site_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)"]),
+    (3, "accounts_and_sites", [
+        "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, role TEXT NOT NULL, "
+        "password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
+        "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, "
+        "user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL, created_at TEXT NOT NULL)",
+        # owner_id is NULL only for the 'default' site, until the first admin exists.
+        "CREATE TABLE sites (id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id), name TEXT NOT NULL, "
+        "is_demo INTEGER NOT NULL DEFAULT 0, key_hash TEXT UNIQUE, key_prefix TEXT, created_at TEXT NOT NULL, "
+        "last_seen_at TEXT, lines_received BIGINT NOT NULL DEFAULT 0)",
+        # Alerts and the baseline from before accounts belong to this site.
+        "INSERT INTO sites (id, owner_id, name, is_demo, created_at) VALUES ('default', NULL, 'Manual upload', 0, CURRENT_TIMESTAMP)",
+        "ALTER TABLE alerts ADD COLUMN site_id TEXT NOT NULL DEFAULT 'default'",
+        "CREATE INDEX alerts_site ON alerts (site_id)",
+    ]),
 ]
 
 # Any fixed number; Postgres serialises everyone who asks for the same advisory lock.
