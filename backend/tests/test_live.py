@@ -326,3 +326,101 @@ def test_ingest_rate_limited_per_site(agent, api, monkeypatch):
     codes = [client.post("/api/v1/ingest", json={"lines": ["a"]}, headers=bearer(key_a)).status_code for _ in range(4)]
     assert codes == [200, 200, 200, 429]
     assert client.post("/api/v1/ingest", json={"lines": ["a"]}, headers=bearer(key_b)).status_code == 200
+
+
+# ---- task 3: each site learns its own baseline ---------------------------------------------------
+
+DAY = 86400
+
+
+def normal(i: int, at: datetime = T0) -> str:
+    return log(f"192.0.2.{i % 50}", f"/products?id={i % 40 + 1}&sort=price", at=at)
+
+
+ODD = "/products?id=../../x%00&sort=price"  # no signature for this exact shape, but far outside the baseline
+
+
+def learner(db, days=1, requests=30):
+    return Pipeline(db, AlertStore(db), Sites(db), BaselineStore(db), learn_days=days, learn_min_requests=requests)
+
+
+def test_new_site_learns_then_scores(db, site):
+    p = learner(db)
+    now = T0.timestamp()
+    p.process(site, [normal(i) for i in range(40)], "agent", now=now)
+    assert Sites(db).get(site.id).baseline_state == "learning"
+    assert Sites(db).get(site.id).learning_started_at == int(now)
+    p.process(site, [log("203.0.113.7", "/products?id=zz&sort=<b>")], "agent", now=now + 60)
+    assert not [a for a in p.store.list([site.id]) if a.rule_id == "ML-BASELINE"]  # learning: no scoring
+    p.process(site, [normal(i) for i in range(5)], "agent", now=now + DAY + 1)
+    assert Sites(db).get(site.id).baseline_state == "active"
+    assert BaselineStore(db).get(site.id).requests >= 45  # flushed on the switch
+    p.process(site, [log("203.0.113.7", "/products?id=abcdefghijklmnop&sort=price")], "agent", now=now + DAY + 60)
+    assert [a for a in p.store.list([site.id]) if a.rule_id == "ML-BASELINE"]
+
+
+def test_learning_needs_both_time_and_volume(db, site):
+    p = learner(db, days=1, requests=100)
+    now = T0.timestamp()
+    p.process(site, [normal(i) for i in range(150)], "agent", now=now)
+    assert Sites(db).get(site.id).baseline_state == "learning"  # enough requests, not enough time
+    other = Sites(db).create(Sites(db).get(site.id).owner_id, "Quiet shop")[0]
+    p.process(other, [normal(i) for i in range(10)], "agent", now=now)
+    p.process(other, [normal(i) for i in range(10)], "agent", now=now + 3 * DAY)
+    assert Sites(db).get(other.id).baseline_state == "learning"  # enough time, not enough requests
+
+
+def test_attacks_during_learning_are_not_learned(db, site):
+    p = learner(db, requests=5)
+    now = T0.timestamp()
+    attacks = [log("203.0.113.5", SQLI), log("203.0.113.5", "/search?q=%3Cscript%3Ealert(1)%3C/script%3E"),
+               log("203.0.113.5", "/admin", 500)]
+    p.process(site, [normal(i) for i in range(20)] + attacks, "agent", now=now)
+    p.process(site, [normal(1)], "agent", now=now + DAY + 1)
+    learned = BaselineStore(db).get(site.id)
+    assert learned.requests == 21 and "/search" not in learned.paths and "/admin" not in learned.paths
+    assert [a for a in p.store.list([site.id]) if a.rule_id == "WEB-SQLI"]  # signatures still alert while learning
+
+
+def test_learning_flushes_at_most_once_a_minute(db, site):
+    p = learner(db, days=30, requests=10**6)
+    now = T0.timestamp()
+    p.process(site, [normal(i) for i in range(10)], "agent", now=now)
+    assert BaselineStore(db).get(site.id).requests == 10
+    p.process(site, [normal(i) for i in range(10)], "agent", now=now + 30)
+    assert BaselineStore(db).get(site.id).requests == 10  # not yet
+    p.process(site, [normal(i) for i in range(10)], "agent", now=now + 61)
+    assert BaselineStore(db).get(site.id).requests == 30
+
+
+def test_relearn_resets(agent, api):
+    client, (site, key), _ = agent
+    api.state["pipeline"].learn_text(site.id, "\n".join(normal(i) for i in range(30)))
+    api.state["sites"].set_baseline_state(site.id, "active", None)
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "alice", "password": "alice-password-1"})
+    r = client.post(f"/api/sites/{site.id}/relearn")
+    assert r.status_code == 200 and r.json()["baseline_state"] == "learning"
+    s = api.state["sites"].get(site.id)
+    assert s.baseline_state == "learning" and s.learning_started_at is None
+    assert api.state["baselines"].get(site.id) is None
+    assert client.get(f"/api/baseline?site_id={site.id}").json()["state"] == "learning"
+
+
+def test_uploaded_baseline_is_active_at_once(agent, api):
+    client, (site, _), _ = agent
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "alice", "password": "alice-password-1"})
+    text = "\n".join(normal(i) for i in range(30)).encode()
+    r = client.post(f"/api/baseline?site_id={site.id}", files={"file": ("normal.log", text)})
+    assert r.status_code == 200 and r.json()["state"] == "active"
+    assert api.state["sites"].get(site.id).baseline_state == "active"
+
+
+def test_sites_list_shows_learning_progress(agent, api):
+    client, (site, key), _ = agent
+    client.post("/api/v1/ingest", json={"lines": [normal(i) for i in range(12)]}, headers=bearer(key))
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "alice", "password": "alice-password-1"})
+    [row] = [s for s in client.get("/api/sites").json() if s["id"] == site.id]
+    assert row["baseline_state"] == "learning" and row["learned_requests"] == 12

@@ -21,13 +21,12 @@ from .auth import Access, Accounts, Site, Sites, User
 from .config import BACKEND_DIR, REPO_DIR, settings
 from .db import Database, database_url, migrate
 from .detect.baseline import Baseline
-from .ingest.parser import parse_lines
 from .live import Pipeline
 from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
 from .rag.index import KnowledgeBase
-from .store import AlertStore, BaselineStore, import_legacy_baseline
+from .store import DEFAULT_SITE, AlertStore, BaselineStore, import_legacy_baseline
 
 log = logging.getLogger("threatlens")
 
@@ -92,8 +91,10 @@ async def lifespan(_: FastAPI):
     state["baselines"] = BaselineStore(db)
     state["accounts"] = Accounts(db)
     state["sites"] = Sites(db)
-    state["pipeline"] = Pipeline(db, state["store"], state["sites"], state["baselines"], settings.max_evidence_lines)
-    import_legacy_baseline(settings.data_dir / "baseline.json", state["baselines"])
+    state["pipeline"] = Pipeline(db, state["store"], state["sites"], state["baselines"], settings.max_evidence_lines,
+                                 settings.baseline_learn_days, settings.baseline_learn_min_requests)
+    if import_legacy_baseline(settings.data_dir / "baseline.json", state["baselines"]):
+        state["sites"].set_baseline_state(DEFAULT_SITE, "active", None)  # it was in use before the upgrade
     bootstrap(db)
     state["provider_error"] = None
     try:
@@ -296,7 +297,8 @@ class NewSite(BaseModel):
 
 def _site_out(site: Site, acc: Access) -> dict:
     writable = acc.user.role != "demo" and (not site.is_demo or acc.user.role == "admin")
-    return {**asdict(site), "writable": writable}
+    learned = state["pipeline"].baseline(site.id)
+    return {**asdict(site), "writable": writable, "learned_requests": learned.requests if learned else 0}
 
 
 @app.get("/api/sites")
@@ -326,6 +328,14 @@ def revoke_site_key(site_id: str, acc: Access = Depends(get_access)):
     return _site_out(state["sites"].get(site_id), acc)
 
 
+@app.post("/api/sites/{site_id}/relearn")
+def relearn_site_baseline(site_id: str, acc: Access = Depends(get_access)):
+    """Forget the site's baseline and learn normal traffic again from its agent (the learning period restarts)."""
+    acc.writable(site_id)
+    state["pipeline"].relearn(site_id)
+    return _site_out(state["sites"].get(site_id), acc)
+
+
 def _read_site(acc: Access, site_id: str | None) -> Site:
     """The site a read refers to: the one named, else the user's manual-upload site (demo: the first demo site)."""
     if site_id:
@@ -351,8 +361,9 @@ def _baseline(site_id: str) -> Baseline | None:
 
 
 def _baseline_info(site_id: str) -> dict:
-    b = _baseline(site_id)
-    return {"site_id": site_id, "learned": False} if b is None else {"site_id": site_id, "learned": True, **b.summary()}
+    b, site = _baseline(site_id), state["sites"].get(site_id)
+    info = {"site_id": site_id, "state": site.baseline_state if site else "learning"}
+    return {**info, "learned": False} if b is None else {**info, "learned": True, **b.summary()}
 
 
 def _learn_text(site_id: str, text: str) -> dict:

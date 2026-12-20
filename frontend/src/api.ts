@@ -82,6 +82,10 @@ export interface Site {
   created_at: string;
   last_seen_at: string | null;
   lines_received: number;
+  dropped_lines: number;
+  agent_version: string | null;
+  baseline_state: "learning" | "active";
+  learned_requests: number;
   writable: boolean;
 }
 
@@ -136,6 +140,7 @@ export const api = {
   createSite: (name: string) => call<{ site: Site; key: string }>("/api/sites", json("POST", { name })),
   rotateKey: (id: string) => call<{ key: string }>(`/api/sites/${id}/rotate-key`, { method: "POST" }),
   revokeKey: (id: string) => call<Site>(`/api/sites/${id}/revoke-key`, { method: "POST" }),
+  relearn: (id: string) => call<Site>(`/api/sites/${id}/relearn`, { method: "POST" }),
   users: () => call<UserRow[]>("/api/users"),
   createUser: (username: string, password: string, role: "owner" | "admin") =>
     call<UserRow>("/api/users", json("POST", { username, password, role })),

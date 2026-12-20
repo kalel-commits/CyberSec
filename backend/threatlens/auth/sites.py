@@ -96,6 +96,12 @@ class Sites:
             "agent_version = COALESCE(?, agent_version) WHERE id = ?",
             (datetime.now(timezone.utc).isoformat(timespec="seconds"), lines, dropped, agent, site_id))
 
+    def set_baseline_state(self, site_id: str, state: str, learning_started_at: int | None) -> None:
+        if state not in ("learning", "active"):
+            raise ValueError("baseline state must be 'learning' or 'active'")
+        self.db.execute("UPDATE sites SET baseline_state = ?, learning_started_at = ? WHERE id = ?",
+                        (state, learning_started_at, site_id))
+
     def revoke_key(self, site_id: str) -> None:
         self.db.execute("UPDATE sites SET key_hash = NULL, key_prefix = NULL WHERE id = ?", (site_id,))
 

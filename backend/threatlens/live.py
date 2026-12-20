@@ -28,6 +28,9 @@ from .store import AlertStore, BaselineStore
 
 __all__ = ["Pipeline", "REOPEN_NOTE", "merge_alert"]
 
+LEARN_DAYS = 7               # a new site learns for at least a week...
+LEARN_MIN_REQUESTS = 20_000  # ...and at least this many clean requests, before its baseline scores anything
+FLUSH_EVERY_S = 60           # learning state is written to the database at most this often per site
 WINDOW_SECONDS = 15 * 60
 WINDOW_MAX_ROWS = 5000  # per site; the oldest go first
 MAX_EVIDENCE = 8
@@ -38,9 +41,12 @@ _RULE_KINDS = {"WEB-BRUTEFORCE": ("login_fail", "login_ok"), "WEB-ERROR-BURST": 
 
 class Pipeline:
     def __init__(self, db: Database, store: AlertStore, sites: Sites, baselines: BaselineStore,
-                 max_evidence: int = MAX_EVIDENCE):
+                 max_evidence: int = MAX_EVIDENCE, learn_days: float = LEARN_DAYS,
+                 learn_min_requests: int = LEARN_MIN_REQUESTS):
         self.db, self.store, self.sites, self.baselines = db, store, sites, baselines
         self.max_evidence = max_evidence
+        self.learn_seconds, self.learn_min_requests = learn_days * 86400, learn_min_requests
+        self._flushed_at: dict[str, float] = {}
         self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
         self._locks_guard = threading.Lock()
         self._baselines: dict[str, Baseline | None] = {}
@@ -57,12 +63,19 @@ class Pipeline:
             baseline, used, skipped = learn_baseline(list(parse_lines(text.splitlines())), self.baseline(site_id))
             self.baselines.save(baseline, site_id)
             self._baselines[site_id] = baseline
+            self.sites.set_baseline_state(site_id, "active", None)  # learned from a file: use it at once
             return baseline, used, skipped
 
     def forget_baseline(self, site_id: str) -> None:
         with self._lock(site_id):
             self.baselines.delete(site_id)
             self._baselines[site_id] = None
+            self._flushed_at.pop(site_id, None)
+
+    def relearn(self, site_id: str) -> None:
+        """Forget the site's baseline and learn it again from the agent's traffic."""
+        self.forget_baseline(site_id)
+        self.sites.set_baseline_state(site_id, "learning", None)
 
     # ---- batches --------------------------------------------------------------------------------
 
@@ -74,8 +87,12 @@ class Pipeline:
                 now: float | None = None) -> dict:
         now = time.time() if now is None else now
         with self._lock(site.id):
+            site = self.sites.get(site.id) or site  # fresh state: another batch may have switched it
             events = list(parse_lines(lines))
-            baseline = self.baseline(site.id)
+            if source == "agent" and site.baseline_state == "learning":
+                self._learn(site, events, now)
+                site = self.sites.get(site.id) or site
+            baseline = self.baseline(site.id) if site.baseline_state == "active" else None
             alerts = detect(events, max_evidence=self.max_evidence, baseline=baseline)
             if source == "agent":
                 alerts = [a for a in alerts if a.rule_id not in CORRELATION_RULES]
@@ -83,6 +100,22 @@ class Pipeline:
             created, updated = self.store.upsert_merged(alerts, site.id, now=now)
             return {"accepted": len(lines), "parsed": len(events), "alerts": len(alerts),
                     "alerts_created": created, "alerts_updated": updated}
+
+    def _learn(self, site: Site, events: list[LogEvent], now: float) -> None:
+        baseline, used, _ = learn_baseline(events, self.baseline(site.id))
+        self._baselines[site.id] = baseline
+        started = site.learning_started_at
+        if used and started is None:
+            started = int(now)
+            self.sites.set_baseline_state(site.id, "learning", started)
+        if started is None:
+            return
+        done = now - started >= self.learn_seconds and baseline.requests >= self.learn_min_requests
+        if done or now - self._flushed_at.get(site.id, float("-inf")) >= FLUSH_EVERY_S:
+            self.baselines.save(baseline, site.id)
+            self._flushed_at[site.id] = now
+        if done:
+            self.sites.set_baseline_state(site.id, "active", started)
 
     def _correlate(self, site_id: str, events: list[LogEvent], now: float) -> list[Alert]:
         """Correlation alerts over the stored window plus this batch. When the attack already has an open

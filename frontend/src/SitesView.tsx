@@ -64,7 +64,7 @@ export default function SitesView({ me, sites, onChange }: { me: Me; sites: Site
 
       <table>
         <thead>
-          <tr><th>Site</th><th>Key</th><th>Last contact</th><th>Lines</th><th /></tr>
+          <tr><th>Site</th><th>Key</th><th>Last contact</th><th>Lines</th><th>Baseline</th><th /></tr>
         </thead>
         <tbody>
           {sites.map((s) => (
@@ -72,7 +72,15 @@ export default function SitesView({ me, sites, onChange }: { me: Me; sites: Site
               <td>{s.name} {s.is_demo && <span className="tag">demo</span>}</td>
               <td>{s.key_prefix ? <code>{s.key_prefix}…</code> : <span className="muted">none</span>}</td>
               <td>{when(s.last_seen_at)}</td>
-              <td>{s.lines_received.toLocaleString()}</td>
+              <td title={s.dropped_lines ? `${s.dropped_lines.toLocaleString()} lines dropped by the agent` : undefined}>
+                {s.lines_received.toLocaleString()}
+                {s.dropped_lines > 0 && <span className="muted"> ({s.dropped_lines.toLocaleString()} dropped)</span>}
+              </td>
+              <td>
+                {s.baseline_state === "active"
+                  ? (s.learned_requests ? "active" : <span className="muted">none</span>)
+                  : <span className="muted">learning · {s.learned_requests.toLocaleString()} requests</span>}
+              </td>
               <td className="actions">
                 {s.writable && (
                   <>
@@ -81,6 +89,12 @@ export default function SitesView({ me, sites, onChange }: { me: Me; sites: Site
                       setShownKey({ site: s.name, key: r.key });
                       setCopied(false);
                     })}>{s.key_prefix ? "Rotate key" : "New key"}</button>
+                    {s.learned_requests > 0 && (
+                      <button className="quiet" title="Forget what this site's traffic looks like and learn it again"
+                        onClick={() => {
+                          if (confirm(`Relearn normal traffic for ${s.name}? Its baseline stops scoring until the learning period ends.`)) act(() => api.relearn(s.id));
+                        }}>Relearn</button>
+                    )}
                     {s.key_prefix && (
                       <button className="quiet" onClick={() => {
                         if (confirm(`Revoke the key for ${s.name}? Its agent stops being able to send logs.`)) act(() => api.revokeKey(s.id));

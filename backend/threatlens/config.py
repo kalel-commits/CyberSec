@@ -87,6 +87,10 @@ class Settings:
     ingest_max_body: int = 1024 * 1024
     ingest_max_inflated: int = 8 * 1024 * 1024
     ingest_max_lines: int = 5000
+    # A new site's learning period: both must pass before its baseline scores requests.
+    baseline_learn_days: float = field(default_factory=lambda: float(os.getenv("BASELINE_LEARN_DAYS", "7")))
+    baseline_learn_min_requests: int = field(
+        default_factory=lambda: int(os.getenv("BASELINE_LEARN_MIN_REQUESTS", "20000")))
     ingest_batches_per_min: int = field(default_factory=lambda: int(os.getenv("INGEST_BATCHES_PER_MIN", "120")))
     rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MIN", "60")))
     triage_rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("TRIAGE_RATE_LIMIT_PER_MIN", "10")))
