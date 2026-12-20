@@ -12,6 +12,25 @@ services:
         value: groq
       - key: GROQ_API_KEY
         sync: false
+      # Postgres URL (e.g. a free Neon database). Without it the free instance's disk is wiped on every
+      # restart and accounts, keys and alerts are lost.
+      - key: DATABASE_URL
+        sync: false
+      # The first admin account (created on the first start; 12+ character password).
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Public demo login shown on the login page; it sees only the seeded "Demo shop" site.
+      - key: DEMO_USERNAME
+        value: demo
+      - key: DEMO_PASSWORD
+        value: demo
+      - key: DEMO_LOGIN_HINT
+        value: "1"
+      # Render's proxy adds the real client IP as the last X-Forwarded-For hop.
+      - key: TRUST_PROXY
+        value: "1"
       # If the free 512 MB instance runs out of memory, set this to 0 (BM25-only retrieval).
       - key: DENSE_RETRIEVAL
         value: "1"

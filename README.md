@@ -240,6 +240,22 @@ kept the verdict malicious/high, and cited only retrieved documents.
 
 If the model is unreachable or a guard blocks its output, ThreatLens falls back to the offline triage and tells the analyst why.
 
+Accounts and sites:
+
+- **Roles.** `admin` runs the deployment, manages users and sees every site. `owner` is a customer: they see
+  only their own sites, alerts and baselines (anything else answers "not found"). `demo` can view and triage the
+  seeded "Demo shop" site and nothing else.
+- **First admin.** Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` (12+ characters) before the first start. It is
+  created once and never overwritten from the environment afterwards. Or run
+  `python -m threatlens.admin create-user NAME --role admin` (the password is prompted for, never an argument).
+- **Customers.** The admin adds owners on the Users page. There is no public sign-up.
+- **Sites and keys.** Each monitored website is a site with its own key (`tl_…`), shown once when created or
+  rotated and stored only as a hash. The key is for the log agent; it can't open the dashboard. Uploads without a
+  site go to the owner's "Manual upload" site.
+- **Sessions.** HttpOnly, SameSite=Strict cookie, 12 hours (`SESSION_HOURS`). Failed logins are limited to 10 per
+  15 minutes per IP and per username. State-changing API calls need the header `X-Requested-With: threatlens`.
+- **Public demo.** `DEMO_USERNAME`, `DEMO_PASSWORD` and `DEMO_LOGIN_HINT=1` show a demo login on the sign-in page.
+
 Storage: alerts and the learned baseline live in a database.
 
 - `DATABASE_URL` unset: a SQLite file, `threatlens.db` in `THREATLENS_DATA` (default `.data/`). Good for local runs.
@@ -252,14 +268,18 @@ Storage: alerts and the learned baseline live in a database.
 ### Deploy
 
 The `Dockerfile` builds the UI and API into one container (embedding model baked in, runs as non-root on `$PORT`).
-On [Render](https://render.com): **New → Blueprint**, pick this repo, and enter `GROQ_API_KEY` when asked (`render.yaml` sets the rest).
-The free instance sleeps when idle, and alerts reset on restart. That's fine for a demo, but anyone with the link can upload logs and use your LLM quota (capped by the rate limits).
+On [Render](https://render.com): **New → Blueprint**, pick this repo, and enter `GROQ_API_KEY`, `DATABASE_URL`,
+`ADMIN_USERNAME` and `ADMIN_PASSWORD` when asked (`render.yaml` sets the rest, including the public demo login).
+For `DATABASE_URL`, create a free Postgres database (for example on [Neon](https://neon.tech)) and use its
+direct connection string. Without it, the free instance's disk is wiped on every restart and deploy, taking
+accounts, site keys and alerts with it. The free instance sleeps when idle; the first request after that takes
+up to a minute.
 
 ## Tests and evaluation
 
 ```bash
 cd backend
-pytest -q                          # 103 tests: parser, rules, every guard, RAG, providers, database, API
+pytest -q                          # 151 tests: parser, rules, guards, RAG, providers, database, accounts, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -281,6 +301,8 @@ backend/threatlens/
   llm/                    prompts, Ollama, Groq, Grok and Claude providers
   pipeline.py             retrieve -> redact -> spotlight -> generate -> validate
   db/                     SQLite/Postgres access and schema migrations
+  auth/                   scrypt passwords, sessions, sites and keys, customer isolation (Access)
+  admin.py                `python -m threatlens.admin` for accounts
   store.py                alerts and baselines in the database
   api.py                  FastAPI
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
