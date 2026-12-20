@@ -5,11 +5,14 @@ TEST_DATABASE_URL must point at a throwaway database: these tests drop its table
 from __future__ import annotations
 
 import os
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 
-from threatlens.db import Database, DatabaseError, database_url, normalize_postgres_url, redact_url
+from threatlens.db import MIGRATIONS, Database, DatabaseError, database_url, migrate, normalize_postgres_url, redact_url
 
 TABLES = ("alerts", "baselines", "schema_version", "t", "x")
 
@@ -70,3 +73,46 @@ def test_connect_error_hides_password():
 def test_database_url_defaults_to_sqlite(tmp_path):
     s = SimpleNamespace(database_url="", data_dir=tmp_path)
     assert database_url(s) == f"sqlite:///{tmp_path / 'threatlens.db'}"
+
+
+def test_migrate_from_empty_and_is_idempotent(db):
+    assert migrate(db) == len(MIGRATIONS)
+    assert migrate(db) == len(MIGRATIONS)
+    assert db.fetchall("SELECT version FROM schema_version ORDER BY version") == [(v,) for v, _, _ in MIGRATIONS]
+
+
+def test_failed_migration_rolls_back(db):
+    bad = MIGRATIONS + [(99, "bad", ["CREATE TABLE x (id TEXT)", "THIS IS NOT SQL"])]
+    with pytest.raises(Exception):
+        migrate(db, bad)
+    assert db.fetchone("SELECT MAX(version) FROM schema_version") == (len(MIGRATIONS),)
+    with pytest.raises(Exception):
+        db.fetchall("SELECT * FROM x")
+
+
+def test_legacy_sqlite_file_upgrades_and_keeps_alerts(tmp_path):
+    path = tmp_path / "threatlens.db"
+    with closing(sqlite3.connect(path)) as c, c:  # the layout from before migrations existed
+        c.execute("CREATE TABLE alerts (id TEXT PRIMARY KEY, data TEXT NOT NULL)")
+        c.execute("INSERT INTO alerts VALUES ('a1', '{}')")
+    db = Database(f"sqlite:///{path}")
+    assert migrate(db) == len(MIGRATIONS)
+    assert db.fetchall("SELECT id FROM alerts") == [("a1",)]
+
+
+def test_concurrent_migrate_applies_once(db):
+    if db.dialect != "postgres":
+        pytest.skip("the advisory lock is Postgres-only")
+    url = os.environ["TEST_DATABASE_URL"]
+
+    def start(_):
+        other = Database(url)
+        try:
+            return migrate(other)
+        finally:
+            other.close()
+
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(start, range(4)))
+    assert results == [len(MIGRATIONS)] * 4
+    assert db.fetchone("SELECT COUNT(*) FROM schema_version") == (len(MIGRATIONS),)
