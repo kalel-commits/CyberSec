@@ -257,6 +257,30 @@ Accounts and sites:
 - **Public demo.** `DEMO_USERNAME`, `DEMO_PASSWORD` and `DEMO_LOGIN_HINT=1` show a demo login on the sign-in page.
   Demo visitors share `DEMO_TRIAGE_PER_HOUR` AI triage runs (default 20), and their decisions are undone on every restart.
 
+Sending logs from a server: each site has a key, and anything that can POST JSON can send its access log.
+
+```bash
+curl https://your-threatlens/api/v1/ingest \
+  -H "Authorization: Bearer tl_your_site_key" -H "Content-Type: application/json" \
+  -d '{"lines": ["203.0.113.5 - - [20/Dec/2026:10:00:00 +0000] \"GET /?id=1%27%20OR%201=1-- HTTP/1.1\" 200 512 \"-\" \"curl/8\""], "agent": "curl"}'
+# {"accepted": 1, "parsed": 1, "alerts": 1, "alerts_created": 1, "alerts_updated": 0}
+```
+
+- **Body.** `{"lines": [...], "dropped": 0, "agent": "name/version"}`; `dropped` counts lines the sender had to
+  discard (shown on the Sites page). `Content-Encoding: gzip` is accepted.
+- **Limits.** 1 MiB per request (8 MiB decompressed), 5,000 lines per batch, lines cut at 2,000 characters,
+  120 batches per site per minute. Over a limit: 413 or 429. A missing, wrong or revoked key: 401.
+- **One alert per attack.** A detection joins the open alert for the same site, rule and source IP (one alert for
+  all IPs of a scanning campaign) if it starts within 30 minutes of that alert's last event: the count grows, the
+  newest evidence is kept, severity only goes up, and an alert marked false positive is reopened if it fires
+  again. Uploading the same log twice adds nothing.
+- **Across batches.** Brute force and error bursts are counted over the last 15 minutes of the site's traffic, not
+  one batch, so an attack spread over many batches is still caught.
+- **Learning period.** A new site learns its normal traffic from the agent for 7 days and at least 20,000 clean
+  requests (`BASELINE_LEARN_DAYS`, `BASELINE_LEARN_MIN_REQUESTS`) before its baseline raises alerts; signature
+  rules alert from the first line. Requests that hit a signature or got an error are never learned. "Relearn" on
+  the Sites page starts over; a baseline learned from an uploaded file is used at once.
+
 Storage: alerts and the learned baseline live in a database.
 
 - `DATABASE_URL` unset: a SQLite file, `threatlens.db` in `THREATLENS_DATA` (default `.data/`). Good for local runs.
@@ -280,7 +304,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 159 tests: parser, rules, guards, RAG, providers, database, accounts, API
+pytest -q                          # 201 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -304,6 +328,8 @@ backend/threatlens/
   db/                     SQLite/Postgres access and schema migrations
   auth/                   scrypt passwords, sessions, sites and keys, customer isolation (Access)
   admin.py                `python -m threatlens.admin` for accounts
+  live.py                 agent batches: detection, 15-minute correlation window, baseline learning
+  merge.py                one alert per ongoing attack
   store.py                alerts and baselines in the database
   api.py                  FastAPI
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
@@ -314,7 +340,7 @@ data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" 
 
 ## Roadmap
 
-- Live log agent with per-site keys, automatic baseline learning, live dashboard and Discord/Slack/email alerts (design in `docs/superpowers/specs/`)
+- Log agent, live dashboard and Discord/Slack/email alerts (the ingest API, site keys and baseline learning are done; design in `docs/superpowers/specs/`)
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage
