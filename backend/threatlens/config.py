@@ -83,6 +83,11 @@ class Settings:
     max_upload_bytes: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024))))
     max_evidence_lines: int = 8
     max_line_chars: int = 2000
+    # Agent ingest API: compressed body, decompressed body, lines per batch, batches per site per minute.
+    ingest_max_body: int = 1024 * 1024
+    ingest_max_inflated: int = 8 * 1024 * 1024
+    ingest_max_lines: int = 5000
+    ingest_batches_per_min: int = field(default_factory=lambda: int(os.getenv("INGEST_BATCHES_PER_MIN", "120")))
     rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MIN", "60")))
     triage_rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("TRIAGE_RATE_LIMIT_PER_MIN", "10")))
 

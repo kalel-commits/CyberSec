@@ -29,6 +29,10 @@ class Site:
     created_at: str
     last_seen_at: str | None
     lines_received: int
+    agent_version: str | None = None
+    dropped_lines: int = 0
+    baseline_state: str = "learning"
+    learning_started_at: int | None = None
 
 
 def _key_hash(key: str) -> str:
@@ -40,7 +44,8 @@ def _new_key() -> str:
 
 
 class Sites:
-    _COLUMNS = "id, owner_id, name, is_demo, key_prefix, created_at, last_seen_at, lines_received"
+    _COLUMNS = ("id, owner_id, name, is_demo, key_prefix, created_at, last_seen_at, lines_received, agent_version, "
+                "dropped_lines, baseline_state, learning_started_at")
 
     def __init__(self, db: Database):
         self.db = db
@@ -49,7 +54,8 @@ class Sites:
     def _site(row: tuple | None) -> Site | None:
         if row is None:
             return None
-        return Site(row[0], row[1], row[2], bool(row[3]), row[4], str(row[5]), row[6], int(row[7]))
+        return Site(row[0], row[1], row[2], bool(row[3]), row[4], str(row[5]), row[6], int(row[7]), row[8],
+                    int(row[9]), row[10], None if row[11] is None else int(row[11]))
 
     def _many(self, where: str = "", params: tuple = ()) -> list[Site]:
         rows = self.db.fetchall(f"SELECT {self._COLUMNS} FROM sites {where} ORDER BY name, created_at", params)
@@ -82,6 +88,13 @@ class Sites:
         key = _new_key()
         self.db.execute("UPDATE sites SET key_hash = ?, key_prefix = ? WHERE id = ?", (_key_hash(key), key[:7], site_id))
         return key
+
+    def record_contact(self, site_id: str, lines: int, dropped: int, agent: str | None) -> None:
+        """The agent sent a batch: when, how many lines, how many it had to drop, which version."""
+        self.db.execute(
+            "UPDATE sites SET last_seen_at = ?, lines_received = lines_received + ?, dropped_lines = dropped_lines + ?, "
+            "agent_version = COALESCE(?, agent_version) WHERE id = ?",
+            (datetime.now(timezone.utc).isoformat(timespec="seconds"), lines, dropped, agent, site_id))
 
     def revoke_key(self, site_id: str) -> None:
         self.db.execute("UPDATE sites SET key_hash = NULL, key_prefix = NULL WHERE id = ?", (site_id,))

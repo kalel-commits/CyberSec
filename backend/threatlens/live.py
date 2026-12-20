@@ -1,6 +1,137 @@
-"""Live ingest: batches from the agent (and uploaded files) through detection, correlation and merging."""
+"""Live ingest: batches from the agent (and uploaded files) through detection, correlation and merging.
+
+One `Pipeline` per process. Each site's batches are processed one at a time (a lock per site), so two
+overlapping batches - an agent retrying, say - can't create two alerts for one attack.
+
+Correlation rules (brute force, error bursts) need several requests that can arrive in different batches,
+so the agent path keeps the last 15 minutes of login attempts and server errors per site in the
+`correlation_window` table and runs those rules over window + batch.
+"""
 from __future__ import annotations
 
-from .merge import REOPEN_NOTE, merge_alert
+import dataclasses
+import hashlib
+import threading
+import time
+import uuid
+from collections import defaultdict
+from typing import Literal
 
-__all__ = ["REOPEN_NOTE", "merge_alert"]
+from .auth.sites import Site, Sites
+from .db import Database
+from .detect.baseline import Baseline
+from .detect.owasp_rules import CORRELATION_RULES, correlation_kind, detect, learn_baseline
+from .ingest.parser import LogEvent, parse_lines
+from .merge import MERGE_WINDOW_S, REOPEN_NOTE, merge_alert, to_epoch
+from .models import Alert
+from .store import AlertStore, BaselineStore
+
+__all__ = ["Pipeline", "REOPEN_NOTE", "merge_alert"]
+
+WINDOW_SECONDS = 15 * 60
+WINDOW_MAX_ROWS = 5000  # per site; the oldest go first
+MAX_EVIDENCE = 8
+
+# Which request kinds feed each correlation rule.
+_RULE_KINDS = {"WEB-BRUTEFORCE": ("login_fail", "login_ok"), "WEB-ERROR-BURST": ("error",)}
+
+
+class Pipeline:
+    def __init__(self, db: Database, store: AlertStore, sites: Sites, baselines: BaselineStore,
+                 max_evidence: int = MAX_EVIDENCE):
+        self.db, self.store, self.sites, self.baselines = db, store, sites, baselines
+        self.max_evidence = max_evidence
+        self._locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+        self._locks_guard = threading.Lock()
+        self._baselines: dict[str, Baseline | None] = {}
+
+    # ---- baselines ------------------------------------------------------------------------------
+
+    def baseline(self, site_id: str) -> Baseline | None:
+        if site_id not in self._baselines:
+            self._baselines[site_id] = self.baselines.get(site_id)
+        return self._baselines[site_id]
+
+    def learn_text(self, site_id: str, text: str) -> tuple[Baseline, int, int]:
+        with self._lock(site_id):
+            baseline, used, skipped = learn_baseline(list(parse_lines(text.splitlines())), self.baseline(site_id))
+            self.baselines.save(baseline, site_id)
+            self._baselines[site_id] = baseline
+            return baseline, used, skipped
+
+    def forget_baseline(self, site_id: str) -> None:
+        with self._lock(site_id):
+            self.baselines.delete(site_id)
+            self._baselines[site_id] = None
+
+    # ---- batches --------------------------------------------------------------------------------
+
+    def _lock(self, site_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks[site_id]
+
+    def process(self, site: Site, lines: list[str], source: Literal["agent", "upload"],
+                now: float | None = None) -> dict:
+        now = time.time() if now is None else now
+        with self._lock(site.id):
+            events = list(parse_lines(lines))
+            baseline = self.baseline(site.id)
+            alerts = detect(events, max_evidence=self.max_evidence, baseline=baseline)
+            if source == "agent":
+                alerts = [a for a in alerts if a.rule_id not in CORRELATION_RULES]
+                alerts += self._correlate(site.id, events, now)
+            created, updated = self.store.upsert_merged(alerts, site.id, now=now)
+            return {"accepted": len(lines), "parsed": len(events), "alerts": len(alerts),
+                    "alerts_created": created, "alerts_updated": updated}
+
+    def _correlate(self, site_id: str, events: list[LogEvent], now: float) -> list[Alert]:
+        """Correlation alerts over the stored window plus this batch. When the attack already has an open
+        alert, only this batch's requests are reported, so the merge doesn't count window lines again."""
+        fresh = [ev for ev in events if correlation_kind(ev)]
+        window = self._window(site_id, fresh, now)
+        if not fresh:
+            return []
+        combined = [dataclasses.replace(ev, line_no=i) for i, ev in enumerate(window + fresh)]  # evidence order
+        out = []
+        for alert in detect(combined, max_evidence=self.max_evidence):
+            if alert.rule_id not in CORRELATION_RULES:
+                continue
+            mine = [ev for ev in fresh if ev.ip == alert.src_ip and correlation_kind(ev) in _RULE_KINDS[alert.rule_id]]
+            if not mine:
+                continue  # nothing new from this attacker in this batch
+            first = to_epoch(alert.first_seen, now)
+            if self._has_open_alert(site_id, alert.rule_id, alert.src_ip, first):
+                times = [ev.time for ev in mine if ev.time]
+                alert = alert.model_copy(update={
+                    "id": hashlib.sha1((f"{alert.rule_id}|{alert.src_ip}|" + "\n".join(ev.raw for ev in mine)).encode()).hexdigest()[:12],
+                    "count": len(mine),
+                    "evidence": [ev.raw for ev in mine][-self.max_evidence:],
+                    "statuses": sorted({ev.status for ev in mine}),
+                    "first_seen": min(times).isoformat() if times else None,
+                    "last_seen": max(times).isoformat() if times else None,
+                })
+            out.append(alert)
+        return out
+
+    def _has_open_alert(self, site_id: str, rule_id: str, ip: str, first_epoch: int) -> bool:
+        row = self.db.fetchone(
+            "SELECT last_seen_epoch FROM alerts WHERE site_id = ? AND rule_id = ? AND merge_ip = ? "
+            "ORDER BY last_seen_epoch DESC LIMIT 1", (site_id, rule_id, ip))
+        return row is not None and row[0] is not None and row[0] + MERGE_WINDOW_S >= first_epoch
+
+    def _window(self, site_id: str, fresh: list[LogEvent], now: float) -> list[LogEvent]:
+        """Prune and read the site's window (before this batch), then append this batch's lines."""
+        with self.db.transaction() as tx:
+            tx.execute("DELETE FROM correlation_window WHERE site_id = ? AND received_at < ?",
+                       (site_id, int(now) - WINDOW_SECONDS))
+            rows = tx.fetchall("SELECT raw FROM correlation_window WHERE site_id = ? ORDER BY id", (site_id,))
+            stamp = f"{int(now * 1000):015d}"
+            for i, ev in enumerate(fresh):
+                tx.execute("INSERT INTO correlation_window (id, site_id, received_at, raw) VALUES (?, ?, ?, ?)",
+                           (f"{stamp}{i:05d}{uuid.uuid4().hex[:8]}", site_id, int(now), ev.raw))
+            if fresh:
+                tx.execute(
+                    "DELETE FROM correlation_window WHERE site_id = ? AND id NOT IN "
+                    "(SELECT id FROM (SELECT id FROM correlation_window WHERE site_id = ? ORDER BY id DESC LIMIT ?) AS keep)",
+                    (site_id, site_id, WINDOW_MAX_ROWS))
+        return list(parse_lines([r[0] for r in rows]))

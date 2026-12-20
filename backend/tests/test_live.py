@@ -140,3 +140,189 @@ def test_upload_api_does_not_double_on_reupload(tmp_path, monkeypatch, sign_in):
         again = client.post("/api/ingest/sample").json()
         assert first["new_alerts"] > 0 and again["new_alerts"] == 0 and again["updated_alerts"] == 0
         assert sorted(a["count"] for a in client.get("/api/alerts").json()) == counts
+
+
+# ---- task 2: the pipeline, the correlation window and the agent API ------------------------------
+
+from threatlens.live import Pipeline  # noqa: E402
+from threatlens.store import BaselineStore  # noqa: E402
+
+
+@pytest.fixture
+def pipeline(db):
+    return Pipeline(db, AlertStore(db), Sites(db), BaselineStore(db))
+
+
+LOGIN_FAIL = dict(path="/login", status=401, method="POST")
+
+
+def test_brute_force_split_across_batches(pipeline, site):
+    now = T0.timestamp()
+    first = [log("203.0.113.9", at=T0 + timedelta(seconds=i), **LOGIN_FAIL) for i in range(3)]
+    second = [log("203.0.113.9", at=T0 + timedelta(seconds=10 + i), **LOGIN_FAIL) for i in range(3)]
+    third = [log("203.0.113.9", at=T0 + timedelta(seconds=20 + i), **LOGIN_FAIL) for i in range(2)]
+    assert pipeline.process(site, first, "agent", now=now)["alerts_created"] == 0
+    assert pipeline.process(site, second, "agent", now=now + 10)["alerts_created"] == 1
+    result = pipeline.process(site, third, "agent", now=now + 20)
+    assert (result["alerts_created"], result["alerts_updated"]) == (0, 1)
+    [alert] = pipeline.store.list([site.id])
+    assert alert.rule_id == "WEB-BRUTEFORCE" and alert.count == 8  # window lines are not counted twice
+    nothing_new = pipeline.process(site, [log("198.51.100.1", "/")], "agent", now=now + 30)
+    assert nothing_new["alerts_updated"] == 0 and pipeline.store.list([site.id])[0].count == 8
+
+
+def test_brute_force_then_success_escalates(pipeline, site):
+    now = T0.timestamp()
+    fails = [log("203.0.113.9", at=T0 + timedelta(seconds=i), **LOGIN_FAIL) for i in range(5)]
+    pipeline.process(site, fails, "agent", now=now)
+    ok = [log("203.0.113.9", "/login", 302, at=T0 + timedelta(seconds=30), method="POST")]
+    pipeline.process(site, ok, "agent", now=now + 30)
+    [alert] = pipeline.store.list([site.id])
+    assert alert.severity == "critical" and alert.count == 6
+
+
+def test_window_pruned_after_15_minutes(pipeline, site, db):
+    now = T0.timestamp()
+    pipeline.process(site, [log("203.0.113.9", at=T0, **LOGIN_FAIL)] * 3, "agent", now=now)
+    later = [log("203.0.113.9", at=T0 + timedelta(minutes=16, seconds=i), **LOGIN_FAIL) for i in range(3)]
+    assert pipeline.process(site, later, "agent", now=now + 16 * 60)["alerts_created"] == 0
+    assert db.fetchone("SELECT COUNT(*) FROM correlation_window WHERE site_id = ?", (site.id,))[0] == 3
+
+
+def test_window_capped_per_site(pipeline, site, db, monkeypatch):
+    import threatlens.live as live
+    monkeypatch.setattr(live, "WINDOW_MAX_ROWS", 10)
+    pipeline.process(site, [log("203.0.113.9", f"/x{i}", 500) for i in range(25)], "agent", now=T0.timestamp())
+    assert db.fetchone("SELECT COUNT(*) FROM correlation_window WHERE site_id = ?", (site.id,))[0] == 10
+
+
+def test_upload_does_not_use_the_window(pipeline, site, db):
+    pipeline.process(site, [log("203.0.113.9", at=T0, **LOGIN_FAIL)] * 3, "upload", now=T0.timestamp())
+    assert db.fetchone("SELECT COUNT(*) FROM correlation_window")[0] == 0
+
+
+def test_parallel_batches_merge_into_one_alert(pipeline, site):
+    import threading
+    batch = [log("203.0.113.5", SQLI)]
+    other = [log("203.0.113.5", SQLI + "z", at=T0 + timedelta(seconds=1))]
+    barrier = threading.Barrier(2)
+
+    def send(lines):
+        barrier.wait()
+        pipeline.process(site, lines, "agent", now=T0.timestamp())
+    threads = [threading.Thread(target=send, args=(b,)) for b in (batch, other)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    [alert] = pipeline.store.list([site.id])
+    assert alert.count == 2
+
+
+# API
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    import importlib
+    env = {"THREATLENS_DATA": str(tmp_path), "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "admin-password-123",
+           "RATE_LIMIT_PER_MIN": "10000", "INGEST_BATCHES_PER_MIN": "10000"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for k in ("DATABASE_URL", "TRUST_PROXY", "DEMO_USERNAME", "DEMO_PASSWORD"):
+        monkeypatch.delenv(k, raising=False)
+    import threatlens.api as api_module
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api_module)
+    return api_module
+
+
+@pytest.fixture
+def agent(api):
+    """A TestClient plus two sites of one owner and their keys."""
+    from fastapi.testclient import TestClient
+    with TestClient(api.app) as c:
+        owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+        a, key_a = api.state["sites"].create(owner.id, "Shop A")
+        b, key_b = api.state["sites"].create(owner.id, "Shop B")
+        yield c, (a, key_a), (b, key_b)
+
+
+def bearer(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+def test_ingest_requires_a_valid_key(agent, api):
+    client, (site, key), _ = agent
+    body = {"lines": [log("203.0.113.5", SQLI)]}
+    ok = client.post("/api/v1/ingest", json=body, headers=bearer(key))
+    assert ok.status_code == 200 and ok.json()["alerts_created"] == 1
+    api.state["sites"].revoke_key(site.id)
+    answers = [client.post("/api/v1/ingest", json=body, headers=h)
+               for h in ({}, bearer("tl_wrong"), {"Authorization": "Basic abc"}, bearer(key))]
+    assert {r.status_code for r in answers} == {401} and len({r.text for r in answers}) == 1
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin-password-123"})
+    assert client.post("/api/v1/ingest", json=body).status_code == 401  # a session is not a site key
+
+
+def test_key_only_writes_its_own_site(agent, api):
+    client, (a, key_a), (b, _) = agent
+    client.post("/api/v1/ingest", json={"lines": [log("203.0.113.5", SQLI)]}, headers=bearer(key_a))
+    client.post("/api/v1/ingest", json={"lines": [log("203.0.113.5", SQLI + "q")], "site_id": b.id},
+                headers=bearer(key_a))
+    store = api.state["store"]
+    assert len(store.list([b.id])) == 0 and store.list([a.id])[0].count == 2
+
+
+def test_ingest_gzip_and_limits(agent, api, monkeypatch):
+    import gzip
+    import json
+    client, (_, key), _ = agent
+    raw = json.dumps({"lines": [log("203.0.113.5", SQLI)]}).encode()
+    r = client.post("/api/v1/ingest", content=gzip.compress(raw),
+                    headers={**bearer(key), "Content-Encoding": "gzip", "Content-Type": "application/json"})
+    assert r.status_code == 200 and r.json()["accepted"] == 1
+    too_many = client.post("/api/v1/ingest", json={"lines": ["x"] * 5001}, headers=bearer(key))
+    assert too_many.status_code == 413
+    big = client.post("/api/v1/ingest", content=b"{" + b" " * (1024 * 1024 + 1) + b"}",
+                      headers={**bearer(key), "Content-Type": "application/json"})
+    assert big.status_code == 413
+    long_line = client.post("/api/v1/ingest", json={"lines": ["a" * 5000]}, headers=bearer(key))
+    assert long_line.status_code == 200
+
+
+def test_gzip_bomb_rejected(agent):
+    import gzip
+    import time as _time
+    client, (_, key), _ = agent
+    bomb = gzip.compress(b'{"lines": ["' + b"a" * (100 * 1024 * 1024) + b'"]}', compresslevel=9)
+    assert len(bomb) < 1024 * 1024
+    started = _time.monotonic()
+    r = client.post("/api/v1/ingest", content=bomb,
+                    headers={**bearer(key), "Content-Encoding": "gzip", "Content-Type": "application/json"})
+    assert r.status_code == 413 and _time.monotonic() - started < 5
+
+
+def test_bad_json_422(agent):
+    client, (_, key), _ = agent
+    for body in (b"not json", b'{"lines": "abc"}', b'{"lines": [1, 2]}', b'{"lines": [], "dropped": -1}', b"[]"):
+        r = client.post("/api/v1/ingest", content=body, headers={**bearer(key), "Content-Type": "application/json"})
+        assert r.status_code == 422, body
+
+
+def test_ingest_updates_site_stats(agent, api):
+    client, (site, key), _ = agent
+    r = client.post("/api/v1/ingest", json={"lines": ["a", "b"], "dropped": 7, "agent": "threatlens-agent/1.0"},
+                    headers=bearer(key))
+    assert r.status_code == 200
+    s = api.state["sites"].get(site.id)
+    assert s.last_seen_at and s.lines_received == 2 and s.dropped_lines == 7 and s.agent_version == "threatlens-agent/1.0"
+
+
+def test_ingest_rate_limited_per_site(agent, api, monkeypatch):
+    client, (_, key_a), (_, key_b) = agent
+    object.__setattr__(api.settings, "ingest_batches_per_min", 3)
+    codes = [client.post("/api/v1/ingest", json={"lines": ["a"]}, headers=bearer(key_a)).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    assert client.post("/api/v1/ingest", json={"lines": ["a"]}, headers=bearer(key_b)).status_code == 200

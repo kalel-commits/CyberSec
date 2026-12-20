@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import logging
 import time
+import zlib
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,8 +21,8 @@ from .auth import Access, Accounts, Site, Sites, User
 from .config import BACKEND_DIR, REPO_DIR, settings
 from .db import Database, database_url, migrate
 from .detect.baseline import Baseline
-from .detect.owasp_rules import detect, learn_baseline
 from .ingest.parser import parse_lines
+from .live import Pipeline
 from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
@@ -88,9 +90,9 @@ async def lifespan(_: FastAPI):
     state["db"] = db
     state["store"] = AlertStore(db)
     state["baselines"] = BaselineStore(db)
-    state["baseline_cache"] = {}
     state["accounts"] = Accounts(db)
     state["sites"] = Sites(db)
+    state["pipeline"] = Pipeline(db, state["store"], state["sites"], state["baselines"], settings.max_evidence_lines)
     import_legacy_baseline(settings.data_dir / "baseline.json", state["baselines"])
     bootstrap(db)
     state["provider_error"] = None
@@ -345,10 +347,7 @@ def _write_site(acc: Access, site_id: str | None) -> Site:
 # ---- baselines and ingest --------------------------------------------------------------------------
 
 def _baseline(site_id: str) -> Baseline | None:
-    cache = state["baseline_cache"]
-    if site_id not in cache:
-        cache[site_id] = state["baselines"].get(site_id)
-    return cache[site_id]
+    return state["pipeline"].baseline(site_id)
 
 
 def _baseline_info(site_id: str) -> dict:
@@ -357,18 +356,15 @@ def _baseline_info(site_id: str) -> dict:
 
 
 def _learn_text(site_id: str, text: str) -> dict:
-    baseline, used, skipped = learn_baseline(list(parse_lines(text.splitlines())), _baseline(site_id))
-    state["baselines"].save(baseline, site_id)
-    state["baseline_cache"][site_id] = baseline
+    _, used, skipped = state["pipeline"].learn_text(site_id, text)
     return {**_baseline_info(site_id), "used": used, "skipped": skipped}
 
 
 def _ingest_text(site_id: str, text: str) -> dict:
-    events = list(parse_lines(text.splitlines()))
-    alerts = detect(events, max_evidence=settings.max_evidence_lines, baseline=_baseline(site_id))
-    created, updated = state["store"].upsert_merged(alerts, site_id, now=time.time())
-    return {"site_id": site_id, "lines": len(text.splitlines()), "parsed": len(events), "alerts": len(alerts),
-            "new_alerts": created, "updated_alerts": updated}
+    lines = text.splitlines()
+    result = state["pipeline"].process(state["sites"].get(site_id), lines, "upload")
+    return {"site_id": site_id, "lines": len(lines), "parsed": result["parsed"], "alerts": result["alerts"],
+            "new_alerts": result["alerts_created"], "updated_alerts": result["alerts_updated"]}
 
 
 async def _read_upload(file: UploadFile) -> str:
@@ -407,6 +403,69 @@ def ingest_sample(site_id: str | None = None, acc: Access = Depends(get_access))
     return _ingest_text(site.id, SAMPLE_LOG.read_text(encoding="utf-8"))
 
 
+# ---- the agent API (site key, not a session) ----------------------------------------------------------
+
+class IngestBatch(BaseModel):
+    lines: list[str]
+    dropped: int = Field(default=0, ge=0, le=10**12)
+    agent: str | None = Field(default=None, max_length=64)
+
+
+_BAD_KEY = JSONResponse({"detail": "Invalid site key"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+
+
+async def _read_body(request: Request) -> bytes:
+    """The request body, refusing (413) one over the size limit, or that inflates past the limit when gzipped,
+    without ever holding more than the limit in memory."""
+    limit = settings.ingest_max_body
+    if int(request.headers.get("content-length") or 0) > limit:
+        raise HTTPException(413, "Batch too large")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            raise HTTPException(413, "Batch too large")
+    encoding = request.headers.get("content-encoding", "identity").lower()
+    if encoding == "identity":
+        return bytes(body)
+    if encoding != "gzip":
+        raise HTTPException(415, "Use gzip or no Content-Encoding")
+    inflater, out = zlib.decompressobj(16 + zlib.MAX_WBITS), bytearray()
+    try:
+        data = bytes(body)
+        while data and not inflater.eof:
+            out += inflater.decompress(data, settings.ingest_max_inflated + 1 - len(out))
+            if len(out) > settings.ingest_max_inflated:
+                raise HTTPException(413, "Batch too large when decompressed")
+            data = inflater.unconsumed_tail
+    except zlib.error:
+        raise HTTPException(422, "Body is not valid gzip") from None
+    return bytes(out)
+
+
+@app.post("/api/v1/ingest")
+async def agent_ingest(request: Request):
+    """Log lines from the ThreatLens agent (or any shipper): `Authorization: Bearer <site key>`, JSON body
+    `{"lines": [...], "dropped": 0, "agent": "name/version"}`, optionally gzip-compressed."""
+    auth = request.headers.get("authorization", "")
+    site = state["sites"].site_for_key(auth[7:].strip()) if auth[:7].lower() == "bearer " else None
+    if site is None:
+        return _BAD_KEY
+    if _limited(site.id, "ingest", settings.ingest_batches_per_min):
+        return JSONResponse({"detail": "Too many batches for this site, slow down."}, status_code=429)
+    raw = await _read_body(request)
+    try:
+        batch = IngestBatch.model_validate_json(raw)
+    except ValueError:
+        raise HTTPException(422, "Body must be JSON: {\"lines\": [string, ...], \"dropped\": int, \"agent\": string}") from None
+    if len(batch.lines) > settings.ingest_max_lines:
+        raise HTTPException(413, f"At most {settings.ingest_max_lines} lines per batch")
+    lines = [line[: settings.max_line_chars] for line in batch.lines]
+    result = await run_in_threadpool(state["pipeline"].process, site, lines, "agent")
+    await run_in_threadpool(state["sites"].record_contact, site.id, len(lines), batch.dropped, batch.agent)
+    return result
+
+
 @app.get("/api/baseline")
 def get_baseline(site_id: str | None = None, acc: Access = Depends(get_access)):
     return _baseline_info(_read_site(acc, site_id).id)
@@ -422,8 +481,7 @@ async def learn_from_upload(file: UploadFile, site_id: str | None = None, acc: A
 @app.delete("/api/baseline")
 def reset_baseline(site_id: str | None = None, acc: Access = Depends(get_access)):
     site = _write_site(acc, site_id)
-    state["baselines"].delete(site.id)
-    state["baseline_cache"][site.id] = None
+    state["pipeline"].forget_baseline(site.id)
     return _baseline_info(site.id)
 
 
