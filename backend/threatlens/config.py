@@ -62,6 +62,9 @@ class Settings:
 
     # Storage
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("THREATLENS_DATA", str(REPO_DIR / ".data"))))
+    # Unset: a SQLite file in data_dir. Production: a Postgres URL (never printed; see db.redact_url).
+    database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", ""))
+    db_pool_max: int = field(default_factory=lambda: int(os.getenv("DB_POOL_MAX", "4")))
 
     # Limits (OWASP LLM10 Unbounded Consumption)
     max_upload_bytes: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024))))
