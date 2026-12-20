@@ -139,14 +139,14 @@ def test_alert_store_keeps_analyst_state(db):
     migrate(db)
     store = AlertStore(db)
     a = make_alert("x1")
-    assert store.upsert_many([a]) == 1
+    assert store.upsert_many([a], "default") == 1
     a.status = "confirmed"
     store.save(a)
-    assert store.upsert_many([make_alert("x1")]) == 0
-    assert store.get("x1").status == "confirmed"
-    assert [x.id for x in store.list()] == ["x1"]
-    store.clear()
-    assert store.list() == []
+    assert store.upsert_many([make_alert("x1")], "default") == 0
+    assert store.get("x1", ["default"]).status == "confirmed"
+    assert [x.id for x in store.list(["default"])] == ["x1"]
+    store.clear("default")
+    assert store.list(["default"]) == []
 
 
 def test_baseline_store_roundtrip(db):

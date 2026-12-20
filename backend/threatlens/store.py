@@ -1,6 +1,7 @@
 """Alerts and learned baselines, stored in the database (one JSON document per row)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime, timezone
@@ -16,33 +17,58 @@ log = logging.getLogger(__name__)
 DEFAULT_SITE = "default"
 
 
+def scoped_alert_id(site_id: str, alert_id: str) -> str:
+    """Detection ids are a hash of the evidence, so two customers hit by the same attack would collide:
+    prefix the site. The stage-1 'default' site keeps its ids, so old alert links still work."""
+    if site_id == DEFAULT_SITE:
+        return alert_id
+    return hashlib.sha1(f"{site_id}|{alert_id}".encode()).hexdigest()[:16]
+
+
+def _in(ids: list[str]) -> str:
+    return "(" + ", ".join("?" for _ in ids) + ")"
+
+
 class AlertStore:
     def __init__(self, db: Database):
         self.db = db
 
-    def upsert_many(self, alerts: list[Alert]) -> int:
-        """Insert new alerts; an alert already stored keeps its analyst state."""
+    def upsert_many(self, alerts: list[Alert], site_id: str) -> int:
+        """Insert new alerts for a site; an alert already stored keeps its analyst state."""
         added = 0
         with self.db.transaction() as tx:
             for a in alerts:
-                added += tx.execute("INSERT INTO alerts (id, data) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
-                                    (a.id, a.model_dump_json()))
+                a = a.model_copy(update={"id": scoped_alert_id(site_id, a.id)})
+                added += tx.execute(
+                    "INSERT INTO alerts (id, site_id, data) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                    (a.id, site_id, a.model_dump_json()))
         return added
 
     def save(self, alert: Alert) -> None:
-        self.db.execute("INSERT INTO alerts (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
-                        (alert.id, alert.model_dump_json()))
+        """Update a stored alert (triage, analyst decision). Its site never changes."""
+        self.db.execute("UPDATE alerts SET data = ? WHERE id = ?", (alert.model_dump_json(), alert.id))
 
-    def get(self, alert_id: str) -> Alert | None:
-        row = self.db.fetchone("SELECT data FROM alerts WHERE id = ?", (alert_id,))
+    def get(self, alert_id: str, site_ids: list[str]) -> Alert | None:
+        """The alert, only if it belongs to one of these sites."""
+        if not site_ids:
+            return None
+        row = self.db.fetchone(f"SELECT data FROM alerts WHERE id = ? AND site_id IN {_in(site_ids)}",
+                               (alert_id, *site_ids))
         return Alert.model_validate_json(row[0]) if row else None
 
-    def list(self) -> list[Alert]:
-        alerts = [Alert.model_validate_json(r[0]) for r in self.db.fetchall("SELECT data FROM alerts")]
+    def site_of(self, alert_id: str) -> str | None:
+        row = self.db.fetchone("SELECT site_id FROM alerts WHERE id = ?", (alert_id,))
+        return row[0] if row else None
+
+    def list(self, site_ids: list[str]) -> list[Alert]:
+        if not site_ids:
+            return []
+        rows = self.db.fetchall(f"SELECT data FROM alerts WHERE site_id IN {_in(site_ids)}", tuple(site_ids))
+        alerts = [Alert.model_validate_json(r[0]) for r in rows]
         return sorted(alerts, key=lambda a: (-SEVERITY_RANK[a.severity], a.first_seen or ""))
 
-    def clear(self) -> None:
-        self.db.execute("DELETE FROM alerts")
+    def clear(self, site_id: str) -> None:
+        self.db.execute("DELETE FROM alerts WHERE site_id = ?", (site_id,))
 
 
 class BaselineStore:
