@@ -16,6 +16,9 @@ from urllib.parse import parse_qsl, urlsplit, urlunsplit
 # Hosts where TLS isn't required: this machine and the docker-compose service name.
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "postgres"}
 CONNECT_TIMEOUT_S = 10
+POOL_TIMEOUT_S = 10      # longest a request waits for a free connection
+PING_TIMEOUT_S = 3       # the health check answers fast, even when the database doesn't
+MAX_LIFETIME_S = 300     # recycle connections regularly (free Postgres plans drop idle ones)
 
 
 class DatabaseError(RuntimeError):
@@ -28,13 +31,19 @@ def database_url(settings: Any) -> str:
 
 
 def redact_url(url: str) -> str:
-    """The URL with its password replaced by `***`, safe to log or show."""
-    parts = urlsplit(url)
-    if parts.password is None:
+    """The URL with its password replaced by `***`, safe to log or show.
+
+    Doesn't trust URL parsing: a password with an unencoded `/` or `#` splits in the wrong place, so everything
+    between `://` and the last `@` is treated as user info. Anything that isn't a URL is not echoed at all.
+    """
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        return "<database setting in an unsupported form, not shown>"
+    if "@" not in rest:
         return url
-    userinfo, _, hostport = parts.netloc.rpartition("@")
+    userinfo, _, hostpart = rest.rpartition("@")
     user = userinfo.split(":", 1)[0]
-    return urlunsplit(parts._replace(netloc=f"{user}:***@{hostport}"))
+    return f"{scheme}://{user}:***@{hostpart}"
 
 
 def normalize_postgres_url(url: str) -> str:
@@ -89,9 +98,12 @@ class Database:
 
         pool = None
         try:
+            # check: test each connection before handing it out, so one dropped while idle is replaced
+            # instead of failing the request.
             pool = ConnectionPool(normalize_postgres_url(url), min_size=1, max_size=pool_max, open=True,
                                   kwargs={"autocommit": True, "connect_timeout": CONNECT_TIMEOUT_S},
-                                  name="threatlens")
+                                  check=ConnectionPool.check_connection, timeout=POOL_TIMEOUT_S,
+                                  max_lifetime=MAX_LIFETIME_S, name="threatlens")
             pool.wait(timeout=CONNECT_TIMEOUT_S)
         except Exception as exc:
             if pool is not None:
@@ -130,8 +142,12 @@ class Database:
             return tx.fetchall(sql, params)
 
     def ping(self) -> bool:
+        """True if the database answers within a few seconds."""
         try:
-            return self.fetchone("SELECT 1") == (1,)
+            if self.dialect == "sqlite":
+                return self.fetchone("SELECT 1") == (1,)
+            with self._pool.connection(timeout=PING_TIMEOUT_S) as conn:
+                return tuple(conn.execute("SELECT 1").fetchone()) == (1,)
         except Exception:
             return False
 

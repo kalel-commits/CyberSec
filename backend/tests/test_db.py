@@ -198,3 +198,90 @@ def test_api_baseline_survives_restart(tmp_path, monkeypatch):
         again = client.get("/api/baseline").json()
         assert again["learned"] is True and again["paths"] == first["paths"]
         assert client.get("/api/health").json()["database"] == {"backend": "sqlite", "ok": True}
+
+
+# ---- fixes from the final review ----------------------------------------------------------------
+
+def test_dropped_connection_is_replaced(db):
+    """Neon closes idle connections when it scales to zero; the next request must not fail."""
+    if db.dialect != "postgres":
+        pytest.skip("pooled connections are Postgres-only")
+    assert db.ping()
+    with db._pool.connection() as conn:  # the pooled connection's server-side process
+        pid = conn.info.backend_pid
+    killer = Database(os.environ["TEST_DATABASE_URL"])
+    killer.execute("SELECT pg_terminate_backend(?)", (pid,))
+    killer.close()
+    assert db.fetchone("SELECT 1") == (1,)
+
+
+def test_ping_gives_up_quickly_when_no_connection_is_free():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL not set")
+    import threading
+    import time
+
+    db = Database(url, pool_max=1)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with db.transaction():
+            held.set()
+            release.wait(60)
+
+    t = threading.Thread(target=hold)
+    t.start()
+    held.wait(10)
+    start = time.monotonic()
+    try:
+        assert db.ping() is False
+        assert time.monotonic() - start < 6
+    finally:
+        release.set()
+        t.join()
+        db.close()
+
+
+@pytest.mark.parametrize("dsn", ["host=ep-x.neon.tech user=u password=S3cret dbname=db",
+                                 "postgresql://u:pa/S3cret@h/db"])
+def test_redact_never_echoes_a_password(dsn):
+    assert "S3cret" not in redact_url(dsn)
+
+
+def test_unsupported_dsn_error_hides_password():
+    with pytest.raises(DatabaseError) as e:
+        Database("host=ep-x.neon.tech user=u password=S3cret dbname=db")
+    assert "S3cret" not in str(e.value)
+
+
+@pytest.mark.parametrize("content", ["null", "[]", '{"version": 1, "requests": 1, "paths": []}'])
+def test_wrong_shape_legacy_baseline_skipped(tmp_path, db, content):
+    migrate(db)
+    (tmp_path / "baseline.json").write_text(content)
+    assert import_legacy_baseline(tmp_path / "baseline.json", BaselineStore(db)) is False
+
+
+def test_wrong_shape_stored_baseline_ignored(db):
+    migrate(db)
+    db.execute("INSERT INTO baselines (site_id, data, updated_at) VALUES (?, ?, ?)",
+               ("default", '{"version": 1, "requests": 1, "paths": []}', "x"))
+    assert BaselineStore(db).get() is None
+
+
+def test_health_reports_database_down(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("THREATLENS_DATA", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import threatlens.api as api
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api)
+    with TestClient(api.app) as client:
+        monkeypatch.setattr(api.state["db"], "ping", lambda: False)
+        r = client.get("/api/health")
+        assert r.status_code == 503
+        assert r.json()["status"] == "degraded" and r.json()["database"]["ok"] is False

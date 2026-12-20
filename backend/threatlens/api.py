@@ -108,8 +108,11 @@ def health():
         info["available"] = provider.available()
     if state["provider_error"]:
         info["error"] = state["provider_error"]
-    return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status(), "baseline": _baseline_info(),
-            "database": {"backend": state["db"].dialect, "ok": state["db"].ping()}}
+    db_ok = state["db"].ping()
+    body = {"status": "ok" if db_ok else "degraded", "provider": info, "knowledge_base": state["kb"].status(),
+            "baseline": _baseline_info(), "database": {"backend": state["db"].dialect, "ok": db_ok}}
+    # 503 tells the host's health check (and an uptime pinger) that ThreatLens can't store alerts right now.
+    return body if db_ok else JSONResponse(body, status_code=503)
 
 
 @app.post("/api/ingest")

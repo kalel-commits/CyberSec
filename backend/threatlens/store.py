@@ -57,7 +57,7 @@ class BaselineStore:
             return None
         try:
             return Baseline.from_dict(json.loads(row[0]))
-        except (ValueError, KeyError, TypeError):  # written by an incompatible version: relearn rather than crash
+        except Exception:  # damaged or from an incompatible version: relearn rather than crash
             log.warning("Stored baseline for site %r is unreadable; ignoring it", site_id)
             return None
 
@@ -77,11 +77,14 @@ def import_legacy_baseline(path: Path, store: BaselineStore) -> bool:
         return False
     try:
         baseline = Baseline.load(path)
-    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+    except Exception:  # any damaged file: start without it rather than stop the app
         log.warning("Ignoring unreadable legacy baseline file %s", path.name)
         return False
     if baseline is None:
         return False
     store.save(baseline)
-    path.replace(path.with_name(path.name + ".imported"))
+    try:
+        path.replace(path.with_name(path.name + ".imported"))
+    except OSError:  # read-only data dir: harmless, the database row now wins over the file
+        log.warning("Imported %s but could not rename it", path.name)
     return True
