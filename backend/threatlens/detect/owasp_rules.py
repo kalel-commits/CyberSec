@@ -62,7 +62,7 @@ SIGNATURES: list[SignatureRule] = [
         r"|/bin/(ba)?sh\b|\bnc\s+-e\b"), "path"),
     SignatureRule("WEB-TRAVERSAL", "Path traversal / local file inclusion", A01, ("T1190", "T1083"), "high", _rx(
         r"\.\.%?[/\\]|/etc/(passwd|shadow|hosts|group|issue)|[a-z]:[\\/](windows|winnt|inetpub|boot\.ini)"
-        r"|/(var/log|apache2?/logs|usr/local/apache2?/logs)/|\b(access|error)_log\b|global\.asa\b|\bwin\.ini\b|boot\.ini|php://(filter|input)|/proc/self/environ|%00|\x00"),
+        r"|/(var/log|apache2?/logs|usr/local/apache2?/logs)/|(?<=[/\\])(access|error)_log\b|(?<![\w.])(global\.asa|win\.ini|boot\.ini)\b|php://(filter|input)|/proc/self/environ|%00|\x00"),
         "path", escalate_on_success=True, unless=("WEB-CMDI", "WEB-SSRF", "WEB-WEBSHELL")),
     SignatureRule("WEB-SSRF", "Server-side request forgery attempt", A01, ("T1190",), "high", _rx(
         r"[?&](url|uri|dest|target|redirect|next|image|feed|host|callback)=\s*"
@@ -92,6 +92,8 @@ SIGNATURES: list[SignatureRule] = [
 LOGIN_PATH = re.compile(r"/(login|signin|sign-in|wp-login\.php|auth|session|oauth/token|api/auth)\b", re.I)
 BRUTE_FORCE_THRESHOLD = 5
 ERROR_BURST_THRESHOLD = 5
+# Fuzzing errors spread over many URLs; a client retrying one throttled download (503) does not.
+ERROR_BURST_MIN_TARGETS = 3
 WINDOW = timedelta(minutes=5)
 
 
@@ -211,7 +213,8 @@ def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | N
             b.events.extend(fails + wins)
 
     for ip, errs in server_errors.items():
-        if len(errs) >= ERROR_BURST_THRESHOLD and _in_window(errs, ERROR_BURST_THRESHOLD):
+        if (len(errs) >= ERROR_BURST_THRESHOLD and len({e.path for e in errs}) >= ERROR_BURST_MIN_TARGETS
+                and _in_window(errs, ERROR_BURST_THRESHOLD)):
             b = bucket("WEB-ERROR-BURST", "Burst of server errors (possible fuzzing)", A10, ("T1190",), "medium", ip)
             b.events.extend(errs)
 

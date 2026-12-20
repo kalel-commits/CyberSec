@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17T08:54:07+00:00",
+  "generated_at": "2026-12-20T06:20:40+00:00",
   "split": {
     "seed": 42,
     "train_normal": 5786,
@@ -14,7 +14,7 @@
     "paths": 21,
     "parameters": 41,
     "judged_parameters": 39,
-    "learned_at": "2026-12-17T08:54:05+00:00"
+    "learned_at": "2026-12-20T06:20:39+00:00"
   },
   "csic_test": {
     "url_and_body": {
@@ -30,25 +30,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 2586,
+        "tp": 1720,
         "fp": 0,
         "tn": 1929,
-        "fn": 605,
+        "fn": 1471,
         "precision": 1.0,
-        "recall": 0.8104,
-        "f1": 0.8953,
-        "accuracy": 0.8818,
+        "recall": 0.539,
+        "f1": 0.7005,
+        "accuracy": 0.7127,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 2878,
+        "tp": 2012,
         "fp": 0,
         "tn": 1929,
-        "fn": 313,
+        "fn": 1179,
         "precision": 1.0,
-        "recall": 0.9019,
-        "f1": 0.9484,
-        "accuracy": 0.9389,
+        "recall": 0.6305,
+        "f1": 0.7734,
+        "accuracy": 0.7697,
         "specificity": 1.0
       }
     },
@@ -65,25 +65,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 1300,
+        "tp": 882,
         "fp": 0,
         "tn": 1929,
-        "fn": 1891,
+        "fn": 2309,
         "precision": 1.0,
-        "recall": 0.4074,
-        "f1": 0.5789,
-        "accuracy": 0.6307,
+        "recall": 0.2764,
+        "f1": 0.4331,
+        "accuracy": 0.549,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 1552,
+        "tp": 1134,
         "fp": 0,
         "tn": 1929,
-        "fn": 1639,
+        "fn": 2057,
         "precision": 1.0,
-        "recall": 0.4864,
-        "f1": 0.6544,
-        "accuracy": 0.6799,
+        "recall": 0.3554,
+        "f1": 0.5244,
+        "accuracy": 0.5982,
         "specificity": 1.0
       }
     }
@@ -102,25 +102,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 2543,
+        "tp": 1667,
         "fp": 0,
         "tn": 1929,
-        "fn": 648,
+        "fn": 1524,
         "precision": 1.0,
-        "recall": 0.7969,
-        "f1": 0.887,
-        "accuracy": 0.8734,
+        "recall": 0.5224,
+        "f1": 0.6863,
+        "accuracy": 0.7023,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 2846,
+        "tp": 1970,
         "fp": 0,
         "tn": 1929,
-        "fn": 345,
+        "fn": 1221,
         "precision": 1.0,
-        "recall": 0.8919,
-        "f1": 0.9429,
-        "accuracy": 0.9326,
+        "recall": 0.6174,
+        "f1": 0.7634,
+        "accuracy": 0.7615,
         "specificity": 1.0
       }
     },
@@ -137,25 +137,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 1276,
+        "tp": 818,
         "fp": 0,
         "tn": 1929,
-        "fn": 1915,
+        "fn": 2373,
         "precision": 1.0,
-        "recall": 0.3999,
-        "f1": 0.5713,
-        "accuracy": 0.626,
+        "recall": 0.2563,
+        "f1": 0.4081,
+        "accuracy": 0.5365,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 1547,
+        "tp": 1089,
         "fp": 0,
         "tn": 1929,
-        "fn": 1644,
+        "fn": 2102,
         "precision": 1.0,
-        "recall": 0.4848,
-        "f1": 0.653,
-        "accuracy": 0.6789,
+        "recall": 0.3413,
+        "f1": 0.5089,
+        "accuracy": 0.5895,
         "specificity": 1.0
       }
     }

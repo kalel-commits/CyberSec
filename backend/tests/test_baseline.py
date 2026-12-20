@@ -30,16 +30,18 @@ def test_normal_values_fit():
     ("/products?id=abc", "letters"),                        # letters where only digits were seen
     ("/products?id=12345678901234567890", "longer than normal"),        # far longer than any normal id
     ("/products?id=1&sort=random", "known values"),         # outside a small fixed list
-    ("/products?id=1&debug=1", "never seen"),               # renamed / extra parameter
+    ("/products?id=1&-d%20allow_url_include%3DOn=1", "malformed"),  # PHP-CGI argument injection
 ])
 def test_anomalies_are_explained(path, expected):
     reasons = trained().check(path)
     assert reasons and any(expected in r for r in reasons)
 
 
-def test_tampered_body_parameter():
-    reasons = trained().check("/login", body="user=admin&pwdA=x")
-    assert any("'pwdA'" in r for r in reasons)
+def test_new_well_formed_parameters_are_normal():
+    # Real sites constantly get new harmless parameters (share links, ad tracking); seen on secrepo.com logs.
+    b = trained()
+    assert b.check("/products?id=1&utm_source=newsletter&fbclid=IwAR0x") == []
+    assert b.check("/login", body="user=admin&pwdA=x") == []  # trade-off: CSIC-style renamed parameters pass
 
 
 def test_rarely_seen_pages_and_parameters_are_not_judged():

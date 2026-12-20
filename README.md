@@ -64,9 +64,9 @@ attack), its constants were set by looking at **validation** only, and the **tes
 | CSIC test split (1,929 normal / 3,191 attacks) | Precision | Recall | F1 | False positives |
 |---|---|---|---|---|
 | Rules, URL + body | 1.000 | 0.271 | 0.426 | 0 |
-| **Rules + baseline, URL + body** | **1.000** | **0.902** | **0.948** | **0** |
+| **Rules + baseline, URL + body** | **1.000** | **0.630** | **0.773** | **0** |
 | Rules, URL only (access log) | 1.000 | 0.170 | 0.290 | 0 |
-| **Rules + baseline, URL only** | **1.000** | **0.486** | **0.654** | **0** |
+| **Rules + baseline, URL only** | **1.000** | **0.355** | **0.524** | **0** |
 | Supervised char n-gram model, URL + body (comparison) | 1.000 | 0.176 | 0.299 | 0 |
 
 Validation and test agree within about one point, so the constants aren't overfitted to the test data.
@@ -74,14 +74,61 @@ The supervised model (logistic regression on character 1–5-grams, threshold se
 validation) was the first thing tried; at zero false positives it catches far less, so it isn't shipped.
 URL-only recall is capped because POST bodies never reach an access log.
 
+A first version also flagged every never-seen parameter and reached F1 0.948 here, but on real traffic (below) most
+of those alerts were harmless share links and tracking parameters. It now flags a new parameter only when its name is
+malformed, which costs CSIC's renamed-parameter attacks (`pwdA=`) and is the right trade for real sites.
+
 Held-out SecLists payloads placed in a real query parameter of a test request: rules 40.4%, rules + baseline 99.8%.
 That figure is optimistic by design (the payload lands in a well-learned parameter); the CSIC numbers are the fair ones.
+
+### Real-world data (`backend/eval/run_realworld.py`)
+
+Everything in this section was downloaded, not generated, and none of it was used to build the detectors.
+
+**Real access logs of secrepo.com, 2017** ([SecRepo](https://www.secrepo.com/self.logs/)): unlabelled, so every
+alert was reviewed by hand; each verdict is recorded in [`backend/eval/realworld_review.md`](backend/eval/realworld_review.md).
+The baseline learns from all earlier months, then the next months are scored, as a live deployment would.
+
+| Two clean test periods, Apr-Jun + Jul-Sep 2017 (358,040 requests) | Alerts | Real attacks or probes | Precision |
+|---|---|---|---|
+| Signature rules | 15 | 15 | **100%** |
+| Learned baseline | 8 | 4 | 50% |
+| Error burst | 6 | 1 | 17% |
+| All | 29 | 20 | 69% |
+
+- The 4 real baseline alerts were exploits the rules missed: PHP-CGI argument injection (CVE-2012-1823) and Struts2
+  OGNL injection (CVE-2013-2251). Its false alarms: Apache directory-listing sort links and an HTML-escaped email link.
+- Real attacks found by the rules: Shellshock, Joomla object injection (CVE-2015-8562), ThinkPHP log disclosure,
+  probes for `.git`, `.htaccess`, `backup.sql` and `.bak` files.
+- Missed: a botnet sent 11,633 requests for `/wp-login.php` from 2,922 IPs (the site doesn't run WordPress), and a
+  PHP code-injection probe (`echo(base64_decode(...))`). There's no rule for untargeted CMS scanning or PHP code injection.
+- How the tests were kept honest: Feb-Mar was used to find and fix false positives (validation). Apr-Jun was then
+  scored once; it exposed the error-burst rule (download managers throttled with 503s). Jul-Sep was then scored
+  once after all changes. The error-burst change made (errors must span 3+ URLs) doesn't cover those download
+  managers; ignoring 503s would, and is the first candidate fix for a future period.
+
+**ECML/PKDD 2007 Discovery Challenge** (labelled, a different site from CSIC; official train/test files):
+
+| Official test file (10,502 normal / 15,110 attacks) | Precision | Recall | False positives |
+|---|---|---|---|
+| Rules, URL + body | 0.997 | 0.361 | 15 |
+
+First contact gave 309 false positives: the organisers planted attack words inside random tokens of normal traffic
+(`9WxDc6Xboot.iniUrD`), and the traversal rule matched `boot.ini` anywhere. It now needs the file name as a path
+component. The rest come from "normal" requests that contain `../` or `file=boot.ini`, which I treat as label noise.
+Recall is low partly because ECML includes LDAP, XPath and SSI injection, for which ThreatLens has no rules. The
+baseline adds nothing here: the organisers obfuscated every path, so no page repeats.
+
+**HttpParamsDataset** ([Morzeux](https://github.com/Morzeux/HttpParamsDataset), labelled parameter values):
+rules precision 1.000, recall 0.674 (0 false positives on 9,652 benign values); rules + baseline recall 0.997 with 1
+false positive. The benign values look like CSIC's (Spanish names and addresses), so this is not fully independent.
+
 
 Limits: the baseline needs a learning period of normal traffic per site, judges only pages and parameters seen at
 least 20 times, and a legitimate new kind of value (say, a name with an apostrophe) would be flagged until relearned.
 It is stored as plain JSON, never pickle, so loading a baseline can't run code.
 
-### Real-world datasets (`backend/eval/run_external.py`)
+### Public payload lists and CSIC 2010, rules only (`backend/eval/run_external.py`)
 
 Public data from GitHub, pinned to exact commits. Every payload goes into a query parameter and must trigger the right rule.
 Bare probe characters such as `'`, `;` or `|` are excluded from recall, because they aren't attacks on their own.
@@ -144,6 +191,7 @@ python eval/fetch_datasets.py    # ~37 MB into .data/datasets (gitignored), pinn
 python eval/run_external.py      # writes eval/results_external.json (shown in the UI)
 python eval/run_eval.py
 python eval/run_ml_eval.py       # learned baseline vs rules (+ supervised comparison); needs scikit-learn
+python eval/run_realworld.py     # ECML 2007, HttpParams, real secrepo.com logs (~15 min)
 python eval/run_triage_eval.py   # needs a real LLM_PROVIDER; writes eval/results_triage.json
 ```
 
@@ -192,7 +240,7 @@ The free instance sleeps when idle, and alerts reset on restart. That's fine for
 
 ```bash
 cd backend
-pytest -q                          # 73 tests: parser, rules, every guard, RAG, providers, API
+pytest -q                          # 75 tests: parser, rules, every guard, RAG, providers, API
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```

@@ -29,6 +29,16 @@ CSIC = ("Monkey-D-Groot/Machine-Learning-on-CSIC-2010", "f75b2512010eb2c6d114e58
 PATT = ("swisskyrepo/PayloadsAllTheThings", "52cd6805c4ef96153588cf17686bf2a2f10fff31")
 SECL = ("danielmiessler/SecLists", "fb7510824dd6a711b52efc1c92de145e4796731c")
 SQLMAP = "Fuzzing/Databases/SQLi/sqlmap-risk-classified"
+# Real-world tests added later (never used to tune anything):
+ECML = ("msudol/Web-Application-Attack-Datasets", "424c6e1c1951570473d9d6c0227eaaac6fdd6d02")
+HTTPPARAMS = ("Morzeux/HttpParamsDataset", "926670a710283f87c05b554680facf3f9530548c")
+# SecRepo publishes the real daily access logs of secrepo.com (static archives, not in git).
+SECREPO = "https://www.secrepo.com/self.logs/access.log.{day}.gz"
+# Jan: learning, Feb-Mar: validation (looked at while fixing false positives), Apr-Jun: final test (scored once).
+# Jul-Sep: fresh test after the error-burst fix (that fix came from looking at Apr-Jun).
+SECREPO_DAYS = [f"2017-{m:02d}-{d:02d}" for m, days in ((1, 31), (2, 28), (3, 31), (4, 30), (5, 31), (6, 30),
+                                                       (7, 31), (8, 31), (9, 30))
+                for d in range(1, days + 1)]
 
 FILES: dict[str, tuple[tuple[str, str], str]] = {
     "csic2010/normal.txt": (CSIC, "normalTrafficTraining.txt"),
@@ -68,17 +78,25 @@ FILES: dict[str, tuple[tuple[str, str], str]] = {
     "heldout/traversal/lfisuite.txt": (SECL, "Fuzzing/LFI/LFI-LFISuite-pathtotest.txt"),
     "heldout/traversal/crowdshield.txt": (SECL, "Fuzzing/LFI/LFI-linux-and-windows_by-1N3@CrowdShield.txt"),
     "heldout/cmdi/commix.txt": (SECL, "Fuzzing/command-injection-commix.txt"),
+    "ecml2007/xml_train.txt": (ECML, "OriginalDataSets/ecml_pkdd/dataset_ecml_pkdd_train_test/xml_train.txt"),
+    "ecml2007/xml_test.txt": (ECML, "OriginalDataSets/ecml_pkdd/dataset_ecml_pkdd_train_test/xml_test.txt"),
+    "httpparams/payload_full.csv": (HTTPPARAMS, "payload_full.csv"),
+    **{f"secrepo/access.log.{day}.gz": SECREPO.format(day=day) for day in SECREPO_DAYS},
 }
 
 
 def main() -> int:
     with httpx.Client(timeout=120, follow_redirects=True) as client:
-        for dest, ((repo, sha), path) in FILES.items():
+        for dest, source in FILES.items():
             target = OUT / dest
             if target.exists():
                 print(f"have   {dest}")
                 continue
-            url = f"https://raw.githubusercontent.com/{repo}/{sha}/{quote(path)}"
+            if isinstance(source, str):
+                url = source
+            else:
+                (repo, sha), path = source
+                url = f"https://raw.githubusercontent.com/{repo}/{sha}/{quote(path)}"
             r = None
             for attempt in range(3):
                 try:
@@ -90,6 +108,9 @@ def main() -> int:
             if r is None:
                 print(f"FAILED {dest}: network error, run again later", file=sys.stderr)
                 return 1
+            if r.status_code == 404 and isinstance(source, str):
+                print(f"missing {dest} (not published by the source, skipped)")
+                continue
             if r.status_code != 200:
                 print(f"FAILED {dest}: HTTP {r.status_code}", file=sys.stderr)
                 return 1

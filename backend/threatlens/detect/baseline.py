@@ -10,6 +10,7 @@ Stored as plain JSON (never pickle), so loading a baseline can't execute code.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,9 @@ ENUM_MAX_VALUES = 10    # parameters with at most this many distinct values are 
 ENUM_MIN_OBS = 30       # ...once seen at least this often
 LENGTH_FACTOR = 1.5     # longer than 1.5x the longest normal value (and > 8 chars) is anomalous
 MAX_NAME = 40           # parameter names are attacker-controlled: shown truncated
+# A parameter the baseline hasn't seen is normal on real sites (share links, utm_*, fbclid, crawler sort links),
+# so it is flagged only when the NAME itself is malformed, e.g. "-d allow_url_include=On" (PHP-CGI, CVE-2012-1823).
+WELL_FORMED_NAME = re.compile(r"^[A-Za-z0-9_.\-\[\]]{1,40}$")
 
 
 def char_class(ch: str) -> str:
@@ -84,7 +88,8 @@ class Baseline:
             shown = name[:MAX_NAME]
             stats = known.get(name)
             if stats is None:
-                reasons.append(f"parameter '{shown}' never seen on {path[:60]}")
+                if not WELL_FORMED_NAME.match(name):
+                    reasons.append(f"parameter name '{shown}' is malformed (new parameter with unusual characters)")
                 continue
             if stats.count < MIN_OBSERVATIONS:
                 continue

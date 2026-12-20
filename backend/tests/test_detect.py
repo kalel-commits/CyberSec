@@ -104,3 +104,23 @@ def test_backup_file_probe_but_specific_rule_wins():
 
 def test_cmdi_reading_passwd_is_not_also_traversal():
     assert _rules([_line("/ping?ip=8.8.8.8;cat%20/etc/passwd")]) == {"WEB-CMDI"}
+
+
+def test_file_names_inside_other_words_are_not_traversal():
+    # ECML/PKDD 2007 plants attack words inside random tokens of normal traffic.
+    for path in ("/te4hbFmt/mboot.iniJ.jpeg", "/a.php?x=9WxDc6Xboot.iniUrD", "/p?f=myglobal.asax"):
+        ev = parse_line(f'10.0.0.1 - - [16/Dec/2026:10:00:00 +0000] "GET {path} HTTP/1.1" 200 1 "-" "Mozilla/5.0"', 1)
+        assert "WEB-TRAVERSAL" not in {a.rule_id for a in detect([ev])}
+    for path in ("/download?file=..%5C..%5Cboot.ini", "/c:/boot.ini", "/x?f=/win.ini", "/global.asa"):
+        ev = parse_line(f'10.0.0.1 - - [16/Dec/2026:10:00:00 +0000] "GET {path} HTTP/1.1" 200 1 "-" "Mozilla/5.0"', 1)
+        assert "WEB-TRAVERSAL" in {a.rule_id for a in detect([ev])}, path
+
+
+def test_retrying_one_throttled_download_is_not_an_error_burst():
+    # secrepo.com, Apr-Jun 2017: download managers retrying large files got 503s.
+    lines = [f'10.0.0.5 - - [16/Dec/2026:10:00:{i:02d} +0000] "GET /data/big.log.gz HTTP/1.1" 503 0 "-" "aria2/1.19"'
+             for i in range(20)]
+    assert "WEB-ERROR-BURST" not in {a.rule_id for a in detect(list(parse_lines(lines)))}
+    fuzz = [f'10.0.0.6 - - [16/Dec/2026:10:00:{i:02d} +0000] "GET /api?x={"A" * i} HTTP/1.1" 500 0 "-" "x"'
+            for i in range(1, 8)]
+    assert "WEB-ERROR-BURST" in {a.rule_id for a in detect(list(parse_lines(fuzz)))}
