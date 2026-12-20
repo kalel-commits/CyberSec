@@ -176,3 +176,167 @@ def test_stage1_alerts_land_in_default_site(tmp_path):
     migrate(db)
     assert [a.id for a in AlertStore(db).list(["default"])] == ["old1"]
     assert scoped_alert_id("default", "old1") == "old1"
+
+
+# ---- the API --------------------------------------------------------------------------------------
+
+H = {"X-Requested-With": "threatlens"}
+ADMIN = ("admin", "admin-password-123")
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    import importlib
+
+    env = {"THREATLENS_DATA": str(tmp_path), "ADMIN_USERNAME": ADMIN[0], "ADMIN_PASSWORD": ADMIN[1],
+           "DEMO_USERNAME": "demo", "DEMO_PASSWORD": "demo", "DEMO_LOGIN_HINT": "1", "LLM_PROVIDER": "offline",
+           "RATE_LIMIT_PER_MIN": "10000", "TRIAGE_RATE_LIMIT_PER_MIN": "10000"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for k in ("DATABASE_URL", "TRUST_PROXY"):
+        monkeypatch.delenv(k, raising=False)
+    import threatlens.api as api_module
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api_module)
+    return api_module
+
+
+@pytest.fixture
+def client(api):
+    from fastapi.testclient import TestClient
+
+    with TestClient(api.app) as c:
+        yield c
+
+
+def login(client, username, password):
+    return client.post("/api/auth/login", json={"username": username, "password": password}, headers=H)
+
+
+def test_dashboard_requires_login(client):
+    for path in ("/api/alerts", "/api/metrics", "/api/kb/search?q=x", "/api/sites", "/api/baseline", "/api/auth/me"):
+        assert client.get(path).status_code == 401, path
+    health = client.get("/api/health")
+    assert health.status_code == 200 and "baseline" not in health.json()
+
+
+def test_login_logout(client):
+    r = login(client, *ADMIN)
+    assert r.status_code == 200 and r.json() == {"username": "admin", "role": "admin"}
+    cookie = r.headers["set-cookie"].lower()
+    assert "tl_session=" in cookie and "httponly" in cookie and "samesite=strict" in cookie
+    assert client.get("/api/auth/me").json()["username"] == "admin"
+    assert client.post("/api/auth/logout", headers=H).status_code == 200
+    assert client.get("/api/auth/me").status_code == 401
+
+
+def test_login_unknown_user_same_response(client):
+    unknown = login(client, "nobody", "whatever-password")
+    wrong = login(client, "admin", "wrong-password-1")
+    assert unknown.status_code == wrong.status_code == 401
+    assert unknown.json() == wrong.json() == {"detail": "Wrong username or password"}
+
+
+def test_login_rate_limited(client):
+    for _ in range(10):
+        assert login(client, "admin", "wrong-password-1").status_code == 401
+    assert login(client, *ADMIN).status_code == 429
+
+
+def test_unsafe_request_needs_header(client):
+    login(client, *ADMIN)
+    assert client.delete("/api/alerts?site_id=default").status_code == 403
+    assert client.delete("/api/alerts?site_id=default", headers=H).status_code == 200
+
+
+def test_client_ip_uses_last_forwarded_hop(api):
+    from starlette.requests import Request
+
+    def request(xff):
+        return Request({"type": "http", "headers": [(b"x-forwarded-for", xff.encode())], "client": ("10.0.0.1", 1)})
+
+    assert api.client_ip(request("1.1.1.1, 2.2.2.2"), trust_proxy=False) == "10.0.0.1"
+    assert api.client_ip(request("1.1.1.1, 2.2.2.2"), trust_proxy=True) == "2.2.2.2"
+    assert api.client_ip(request(""), trust_proxy=True) == "10.0.0.1"
+
+
+def test_owner_isolation_over_api(client):
+    login(client, *ADMIN)
+    for name in ("alice", "bob"):
+        r = client.post("/api/users", json={"username": name, "password": f"{name}-password-123", "role": "owner"}, headers=H)
+        assert r.status_code == 200, r.text
+    login(client, "alice", "alice-password-123")
+    created = client.post("/api/sites", json={"name": "Alice shop"}, headers=H).json()
+    site_id = created["site"]["id"]
+    assert created["key"].startswith("tl_")
+    assert client.post(f"/api/ingest/sample?site_id={site_id}", headers=H).json()["new_alerts"] > 0
+    alice_alerts = client.get("/api/alerts").json()
+    assert alice_alerts
+    alert_id = alice_alerts[0]["id"]
+    login(client, "bob", "bob-password-123")
+    assert client.get("/api/alerts").json() == []
+    assert client.get(f"/api/alerts?site_id={site_id}").status_code == 404
+    assert client.get(f"/api/alerts/{alert_id}").status_code == 404
+    assert client.post(f"/api/alerts/{alert_id}/decision", json={"decision": "confirmed"}, headers=H).status_code == 404
+    assert client.post(f"/api/sites/{site_id}/rotate-key", headers=H).status_code == 404
+    assert site_id not in [s["id"] for s in client.get("/api/sites").json()]
+    login(client, "alice", "alice-password-123")
+    assert client.post(f"/api/alerts/{alert_id}/decision", json={"decision": "confirmed"}, headers=H).json()["status"] == "confirmed"
+    assert client.post(f"/api/sites/{site_id}/rotate-key", headers=H).json()["key"].startswith("tl_")
+
+
+def test_demo_user_limits(client):
+    assert client.get("/api/auth/config").json() == {"demo": {"username": "demo", "password": "demo"}}
+    login(client, "demo", "demo")
+    sites = client.get("/api/sites").json()
+    assert len(sites) == 1 and sites[0]["is_demo"] and sites[0]["writable"] is False
+    alerts = client.get("/api/alerts").json()
+    assert alerts  # seeded at start-up
+    assert client.post(f"/api/alerts/{alerts[0]['id']}/triage", headers=H).status_code == 200
+    assert client.post(f"/api/alerts/{alerts[0]['id']}/decision", json={"decision": "false_positive"}, headers=H).status_code == 200
+    assert client.post("/api/ingest/sample", headers=H).status_code == 403
+    assert client.post(f"/api/ingest/sample?site_id={sites[0]['id']}", headers=H).status_code == 403
+    assert client.post("/api/sites", json={"name": "x"}, headers=H).status_code == 403
+    assert client.get("/api/users").status_code == 403
+    assert client.delete(f"/api/alerts?site_id={sites[0]['id']}", headers=H).status_code == 403
+
+
+def test_site_key_cannot_open_dashboard(client):
+    login(client, *ADMIN)
+    key = client.post("/api/sites", json={"name": "Shop"}, headers=H).json()["key"]
+    client.post("/api/auth/logout", headers=H)
+    assert client.get("/api/alerts", headers={"Authorization": f"Bearer {key}"}).status_code == 401
+
+
+def test_admin_cannot_disable_self(client):
+    login(client, *ADMIN)
+    me = [u for u in client.get("/api/users").json() if u["username"] == "admin"][0]
+    assert "password_hash" not in me
+    assert client.post(f"/api/users/{me['id']}/disable", headers=H).status_code == 400
+
+
+def test_bootstrap_is_idempotent(api, db):
+    from fastapi.testclient import TestClient
+
+    with TestClient(api.app):
+        pass
+    with TestClient(api.app) as c:  # second start-up with the same env
+        accounts = Accounts(api.state["db"])
+        assert [u.username for u in accounts.list()].count("admin") == 1
+        admin = accounts.by_username("admin")
+        accounts.set_password(admin.id, "changed-password-1")
+    with TestClient(api.app) as c:  # env still holds the old password: it must not overwrite the change
+        assert login(c, "admin", "changed-password-1").status_code == 200
+        assert login(c, *ADMIN).status_code == 401
+        assert len(Sites(api.state["db"]).demo()) == 1
+
+
+def test_admin_cli_creates_owner(api, monkeypatch, tmp_path):
+    from threatlens import admin
+
+    monkeypatch.setenv("THREATLENS_NEW_PASSWORD", "cli-password-123")
+    assert admin.main(["create-user", "carol", "--role", "owner"]) == 0
+    db = Database(f"sqlite:///{tmp_path / 'threatlens.db'}")
+    assert Accounts(db).authenticate("carol", "cli-password-123").role == "owner"
+    db.close()

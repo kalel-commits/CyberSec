@@ -179,7 +179,7 @@ def test_corrupt_legacy_baseline_skipped(tmp_path, db):
     assert (tmp_path / "baseline.json").exists()
 
 
-def test_api_baseline_survives_restart(tmp_path, monkeypatch):
+def test_api_baseline_survives_restart(tmp_path, monkeypatch, sign_in):
     import importlib
 
     from fastapi.testclient import TestClient
@@ -192,9 +192,11 @@ def test_api_baseline_survives_restart(tmp_path, monkeypatch):
     importlib.reload(api)
     normal = (Path(__file__).resolve().parents[2] / "data" / "samples" / "normal_traffic.log").read_text(encoding="utf-8")
     with TestClient(api.app) as client:
+        sign_in(client)
         first = client.post("/api/baseline", files={"file": ("n.log", normal)}).json()
         assert first["learned"] is True
     with TestClient(api.app) as client:  # a new start-up reads it back from the database
+        sign_in(client)
         again = client.get("/api/baseline").json()
         assert again["learned"] is True and again["paths"] == first["paths"]
         assert client.get("/api/health").json()["database"] == {"backend": "sqlite", "ok": True}

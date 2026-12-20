@@ -74,7 +74,7 @@ def test_canary_leak_falls_back(kb, sample_lines):
     assert t.provider == "offline" and any(f.check == "system-prompt-canary" for f in t.guard_findings)
 
 
-def test_api_end_to_end(tmp_path, monkeypatch):
+def test_api_end_to_end(tmp_path, monkeypatch, sign_in):
     monkeypatch.setenv("THREATLENS_DATA", str(tmp_path))
     import importlib
 
@@ -84,6 +84,7 @@ def test_api_end_to_end(tmp_path, monkeypatch):
     importlib.reload(api)
     with TestClient(api.app) as client:
         assert client.get("/api/health").json()["provider"]["name"] == "offline"
+        sign_in(client)
         assert client.post("/api/ingest/sample").json()["alerts"] >= 14
         alerts = client.get("/api/alerts").json()
         assert alerts[0]["severity"] == "critical"

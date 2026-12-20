@@ -66,6 +66,17 @@ class Settings:
     database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", ""))
     db_pool_max: int = field(default_factory=lambda: int(os.getenv("DB_POOL_MAX", "4")))
 
+    # Accounts. The admin is created on first start (its password is never overwritten afterwards); the demo
+    # account's password is public by design and reset to this value on every start.
+    admin_username: str = field(default_factory=lambda: os.getenv("ADMIN_USERNAME", ""))
+    admin_password: str = field(default_factory=lambda: os.getenv("ADMIN_PASSWORD", ""))
+    demo_username: str = field(default_factory=lambda: os.getenv("DEMO_USERNAME", ""))
+    demo_password: str = field(default_factory=lambda: os.getenv("DEMO_PASSWORD", ""))
+    demo_login_hint: bool = field(default_factory=lambda: _bool("DEMO_LOGIN_HINT", False))
+    session_hours: int = field(default_factory=lambda: int(os.getenv("SESSION_HOURS", "12")))
+    # Behind a reverse proxy (Render): take the client IP from the last X-Forwarded-For hop.
+    trust_proxy: bool = field(default_factory=lambda: _bool("TRUST_PROXY", False))
+
     # Limits (OWASP LLM10 Unbounded Consumption)
     max_upload_bytes: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024))))
     max_evidence_lines: int = 8

@@ -107,7 +107,7 @@ def test_learning_skips_attacks_and_errors():
     assert b.params["/products"]["id"].classes == {"9"}
 
 
-def test_api_baseline_lifecycle(tmp_path, monkeypatch):
+def test_api_baseline_lifecycle(tmp_path, monkeypatch, sign_in):
     import importlib
 
     from fastapi.testclient import TestClient
@@ -118,9 +118,10 @@ def test_api_baseline_lifecycle(tmp_path, monkeypatch):
     importlib.reload(config)
     importlib.reload(api)
     with TestClient(api.app) as client:
-        assert client.get("/api/baseline").json() == {"learned": False}
+        sign_in(client)
+        assert client.get("/api/baseline").json()["learned"] is False
         client.post("/api/ingest/sample")  # learns the demo shop's normal week first
-        info = client.get("/api/health").json()["baseline"]
+        info = client.get("/api/baseline").json()
         assert info["learned"] and info["requests"] > 1000
         rules = {a["rule_id"]: a for a in client.get("/api/alerts").json()}
         assert "ML-BASELINE" in rules and any("qty" in d for d in rules["ML-BASELINE"]["details"])
@@ -128,6 +129,7 @@ def test_api_baseline_lifecycle(tmp_path, monkeypatch):
         normal = "".join(line(f"/products?id={i}") + "\n" for i in range(5))
         learned = client.post("/api/baseline", files={"file": ("n.log", normal)}).json()
         assert learned["used"] == 5
-        assert client.delete("/api/baseline").json() == {"learned": False}
+        assert client.delete("/api/baseline").json()["learned"] is False
     with TestClient(api.app) as client:  # the reset is persisted too
-        assert client.get("/api/baseline").json() == {"learned": False}
+        sign_in(client)
+        assert client.get("/api/baseline").json()["learned"] is False

@@ -25,3 +25,20 @@ def kb() -> KnowledgeBase:
 @pytest.fixture(scope="session")
 def sample_lines() -> list[str]:
     return SAMPLE_LOG.read_text(encoding="utf-8").splitlines()
+
+
+TEST_ADMIN = ("admin", "admin-password-123")
+
+
+@pytest.fixture
+def sign_in(monkeypatch):
+    """Configure a start-up admin; returns a function that signs a TestClient in as it, with the CSRF header."""
+    monkeypatch.setenv("ADMIN_USERNAME", TEST_ADMIN[0])
+    monkeypatch.setenv("ADMIN_PASSWORD", TEST_ADMIN[1])
+
+    def _sign_in(client):
+        client.headers["X-Requested-With"] = "threatlens"
+        r = client.post("/api/auth/login", json={"username": TEST_ADMIN[0], "password": TEST_ADMIN[1]})
+        assert r.status_code == 200, r.text
+        return client
+    return _sign_in
