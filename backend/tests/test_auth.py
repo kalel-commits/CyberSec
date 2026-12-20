@@ -13,7 +13,7 @@ from threatlens.db import Database, migrate
 from threatlens.models import Alert
 from threatlens.store import AlertStore, scoped_alert_id
 
-TABLES = ("sessions", "sites", "users", "alerts", "baselines", "schema_version")
+TABLES = ("correlation_window", "sessions", "sites", "users", "alerts", "baselines", "schema_version")
 
 
 @pytest.fixture(params=["sqlite", "postgres"])

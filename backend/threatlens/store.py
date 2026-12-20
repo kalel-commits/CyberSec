@@ -9,6 +9,8 @@ from pathlib import Path
 
 from .db import Database
 from .detect.baseline import Baseline
+from .detect.owasp_rules import CAMPAIGN_RULES
+from .merge import MERGE_WINDOW_S, merge_alert, to_epoch
 from .models import SEVERITY_RANK, Alert
 
 log = logging.getLogger(__name__)
@@ -48,6 +50,35 @@ class AlertStore:
                     "INSERT INTO alerts (id, site_id, data) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
                     (a.id, site_id, a.model_dump_json()))
         return added
+
+    def upsert_merged(self, alerts: list[Alert], site_id: str, now: float) -> tuple[int, int]:
+        """Store detections, merging each into the site's open alert for the same attack. Returns
+        (created, updated). A detection already merged (the same log uploaded again) changes nothing."""
+        created = updated = 0
+        with self.db.transaction() as tx:
+            for a in alerts:
+                merge_ip = "*" if a.rule_id in CAMPAIGN_RULES else a.src_ip
+                first, last = to_epoch(a.first_seen, now), to_epoch(a.last_seen, now)
+                row = tx.fetchone(
+                    "SELECT id, data, first_seen_epoch, last_seen_epoch FROM alerts "
+                    "WHERE site_id = ? AND rule_id = ? AND merge_ip = ? ORDER BY last_seen_epoch DESC LIMIT 1",
+                    (site_id, a.rule_id, merge_ip))
+                if row is not None:
+                    old = _alert((site_id, row[1]))
+                    if a.id in old.sources:
+                        continue
+                    if row[2] - MERGE_WINDOW_S <= first <= row[3] + MERGE_WINDOW_S:
+                        merged = merge_alert(old, a)
+                        tx.execute("UPDATE alerts SET data = ?, first_seen_epoch = ?, last_seen_epoch = ? WHERE id = ?",
+                                   (merged.model_dump_json(), min(row[2], first), max(row[3], last), row[0]))
+                        updated += 1
+                        continue
+                new = a.model_copy(update={"id": scoped_alert_id(site_id, a.id), "site_id": site_id, "sources": [a.id]})
+                created += tx.execute(
+                    "INSERT INTO alerts (id, site_id, data, rule_id, merge_ip, first_seen_epoch, last_seen_epoch) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                    (new.id, site_id, new.model_dump_json(), a.rule_id, merge_ip, first, last))
+        return created, updated
 
     def save(self, alert: Alert) -> None:
         """Update a stored alert (triage, analyst decision). Its site never changes."""

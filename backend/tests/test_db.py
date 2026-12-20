@@ -18,7 +18,7 @@ from threatlens.models import Alert
 from threatlens.store import AlertStore, BaselineStore, import_legacy_baseline
 from threatlens.db import MIGRATIONS, Database, DatabaseError, database_url, migrate, normalize_postgres_url, redact_url
 
-TABLES = ("sessions", "sites", "users", "alerts", "baselines", "schema_version", "t", "x")
+TABLES = ("correlation_window", "sessions", "sites", "users", "alerts", "baselines", "schema_version", "t", "x")
 
 
 @pytest.fixture(params=["sqlite", "postgres"])

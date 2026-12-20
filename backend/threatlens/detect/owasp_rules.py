@@ -166,6 +166,23 @@ def learn_baseline(events: list[LogEvent], baseline: Baseline | None = None) -> 
     return baseline, used, len(events) - used
 
 
+# Rules whose one alert covers every source IP, and rules that need several requests (they correlate).
+CAMPAIGN_RULES = frozenset(r.id for r in SIGNATURES if r.campaign)
+CORRELATION_RULES = frozenset({"WEB-BRUTEFORCE", "WEB-ERROR-BURST"})
+
+
+def correlation_kind(ev: LogEvent) -> str | None:
+    """'login_fail', 'login_ok' or 'error' for requests the correlation rules count, else None."""
+    if LOGIN_PATH.search(ev.path) and ev.method == "POST":
+        if ev.status in (401, 403):
+            return "login_fail"
+        if ev.status in (200, 302):
+            return "login_ok"
+    if ev.status >= 500 and ev.status not in (502, 503, 504):  # gateway/throttling, not application errors
+        return "error"
+    return None
+
+
 def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | None = None) -> list[Alert]:
     buckets: dict[tuple[str, str], _Bucket] = {}
     failed_logins: dict[str, list[LogEvent]] = defaultdict(list)
@@ -211,12 +228,12 @@ def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | N
             for m in matched:
                 m.findings[injected.check] = injected
 
-        if LOGIN_PATH.search(ev.path) and ev.method == "POST":
-            if ev.status in (401, 403):
-                failed_logins[ev.ip].append(ev)
-            elif ev.status in (200, 302):
-                successful_logins[ev.ip].append(ev)
-        if ev.status >= 500 and ev.status not in (502, 503, 504):  # gateway/throttling, not application errors
+        kind = correlation_kind(ev)
+        if kind == "login_fail":
+            failed_logins[ev.ip].append(ev)
+        elif kind == "login_ok":
+            successful_logins[ev.ip].append(ev)
+        elif kind == "error":
             server_errors[ev.ip].append(ev)
 
     for ip, fails in failed_logins.items():

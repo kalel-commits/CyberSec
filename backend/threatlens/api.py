@@ -366,9 +366,9 @@ def _learn_text(site_id: str, text: str) -> dict:
 def _ingest_text(site_id: str, text: str) -> dict:
     events = list(parse_lines(text.splitlines()))
     alerts = detect(events, max_evidence=settings.max_evidence_lines, baseline=_baseline(site_id))
-    added = state["store"].upsert_many(alerts, site_id)
+    created, updated = state["store"].upsert_merged(alerts, site_id, now=time.time())
     return {"site_id": site_id, "lines": len(text.splitlines()), "parsed": len(events), "alerts": len(alerts),
-            "new_alerts": added}
+            "new_alerts": created, "updated_alerts": updated}
 
 
 async def _read_upload(file: UploadFile) -> str:

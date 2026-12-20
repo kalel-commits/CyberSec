@@ -30,6 +30,23 @@ MIGRATIONS: list[Migration] = [
         "ALTER TABLE alerts ADD COLUMN site_id TEXT NOT NULL DEFAULT 'default'",
         "CREATE INDEX alerts_site ON alerts (site_id)",
     ]),
+    (4, "live_ingest", [
+        # Merge identity: (site, rule, IP or '*' for campaigns), within 30 minutes of the alert's last event.
+        "ALTER TABLE alerts ADD COLUMN rule_id TEXT",
+        "ALTER TABLE alerts ADD COLUMN merge_ip TEXT",
+        "ALTER TABLE alerts ADD COLUMN first_seen_epoch BIGINT",
+        "ALTER TABLE alerts ADD COLUMN last_seen_epoch BIGINT",
+        "CREATE INDEX alerts_merge ON alerts (site_id, rule_id, merge_ip, last_seen_epoch)",
+        "ALTER TABLE sites ADD COLUMN agent_version TEXT",
+        "ALTER TABLE sites ADD COLUMN dropped_lines BIGINT NOT NULL DEFAULT 0",
+        "ALTER TABLE sites ADD COLUMN baseline_state TEXT NOT NULL DEFAULT 'learning'",
+        "ALTER TABLE sites ADD COLUMN learning_started_at BIGINT",
+        "UPDATE sites SET baseline_state = 'active' WHERE id IN (SELECT site_id FROM baselines)",
+        # Recent login attempts and server errors per site, so correlation rules see across batches.
+        "CREATE TABLE correlation_window (id TEXT PRIMARY KEY, site_id TEXT NOT NULL, received_at BIGINT NOT NULL, "
+        "raw TEXT NOT NULL)",
+        "CREATE INDEX correlation_site ON correlation_window (site_id, received_at)",
+    ]),
 ]
 
 # Any fixed number; Postgres serialises everyone who asks for the same advisory lock.
