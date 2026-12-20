@@ -8,10 +8,14 @@ import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from threatlens.detect.baseline import Baseline
+from threatlens.models import Alert
+from threatlens.store import AlertStore, BaselineStore, import_legacy_baseline
 from threatlens.db import MIGRATIONS, Database, DatabaseError, database_url, migrate, normalize_postgres_url, redact_url
 
 TABLES = ("alerts", "baselines", "schema_version", "t", "x")
@@ -116,3 +120,81 @@ def test_concurrent_migrate_applies_once(db):
         results = list(pool.map(start, range(4)))
     assert results == [len(MIGRATIONS)] * 4
     assert db.fetchone("SELECT COUNT(*) FROM schema_version") == (len(MIGRATIONS),)
+
+
+def make_alert(alert_id: str) -> Alert:
+    return Alert(id=alert_id, rule_id="WEB-SQLI", title="SQL injection attempt", owasp="A05:2025 Injection",
+                 attack=["T1190"], severity="high", src_ip="203.0.113.5", first_seen=None, last_seen=None,
+                 count=1, evidence=["x"], statuses=[200])
+
+
+def learned_baseline() -> Baseline:
+    b = Baseline()
+    for i in range(25):
+        b.learn(f"/p?id={i}")
+    return b
+
+
+def test_alert_store_keeps_analyst_state(db):
+    migrate(db)
+    store = AlertStore(db)
+    a = make_alert("x1")
+    assert store.upsert_many([a]) == 1
+    a.status = "confirmed"
+    store.save(a)
+    assert store.upsert_many([make_alert("x1")]) == 0
+    assert store.get("x1").status == "confirmed"
+    assert [x.id for x in store.list()] == ["x1"]
+    store.clear()
+    assert store.list() == []
+
+
+def test_baseline_store_roundtrip(db):
+    migrate(db)
+    bs = BaselineStore(db)
+    assert bs.get() is None
+    b = learned_baseline()
+    bs.save(b)
+    assert bs.get().to_dict() == b.to_dict()
+    bs.save(learned_baseline())  # second save replaces, doesn't fail on the primary key
+    bs.delete()
+    assert bs.get() is None
+
+
+def test_legacy_baseline_imported_once(tmp_path, db):
+    migrate(db)
+    bs = BaselineStore(db)
+    b = learned_baseline()
+    b.save(tmp_path / "baseline.json")
+    assert import_legacy_baseline(tmp_path / "baseline.json", bs) is True
+    assert (tmp_path / "baseline.json.imported").exists() and not (tmp_path / "baseline.json").exists()
+    assert bs.get().to_dict() == b.to_dict()
+    assert import_legacy_baseline(tmp_path / "baseline.json", bs) is False
+
+
+def test_corrupt_legacy_baseline_skipped(tmp_path, db):
+    migrate(db)
+    (tmp_path / "baseline.json").write_text("{not json")
+    assert import_legacy_baseline(tmp_path / "baseline.json", BaselineStore(db)) is False
+    assert (tmp_path / "baseline.json").exists()
+
+
+def test_api_baseline_survives_restart(tmp_path, monkeypatch):
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("THREATLENS_DATA", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import threatlens.api as api
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api)
+    normal = (Path(__file__).resolve().parents[2] / "data" / "samples" / "normal_traffic.log").read_text(encoding="utf-8")
+    with TestClient(api.app) as client:
+        first = client.post("/api/baseline", files={"file": ("n.log", normal)}).json()
+        assert first["learned"] is True
+    with TestClient(api.app) as client:  # a new start-up reads it back from the database
+        again = client.get("/api/baseline").json()
+        assert again["learned"] is True and again["paths"] == first["paths"]
+        assert client.get("/api/health").json()["database"] == {"backend": "sqlite", "ok": True}

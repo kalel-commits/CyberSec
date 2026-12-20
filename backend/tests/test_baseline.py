@@ -124,9 +124,10 @@ def test_api_baseline_lifecycle(tmp_path, monkeypatch):
         assert info["learned"] and info["requests"] > 1000
         rules = {a["rule_id"]: a for a in client.get("/api/alerts").json()}
         assert "ML-BASELINE" in rules and any("qty" in d for d in rules["ML-BASELINE"]["details"])
-        assert (tmp_path / "baseline.json").exists()
+        assert client.get("/api/baseline").json()["learned"]  # kept in the database now, not baseline.json
         normal = "".join(line(f"/products?id={i}") + "\n" for i in range(5))
         learned = client.post("/api/baseline", files={"file": ("n.log", normal)}).json()
         assert learned["used"] == 5
         assert client.delete("/api/baseline").json() == {"learned": False}
-        assert not (tmp_path / "baseline.json").exists()
+    with TestClient(api.app) as client:  # the reset is persisted too
+        assert client.get("/api/baseline").json() == {"learned": False}

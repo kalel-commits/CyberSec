@@ -14,14 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .config import BACKEND_DIR, REPO_DIR, settings
-from .detect.baseline import Baseline
+from .db import Database, database_url, migrate
 from .detect.owasp_rules import detect, learn_baseline
 from .ingest.parser import parse_lines
 from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
 from .rag.index import KnowledgeBase
-from .store import AlertStore
+from .store import AlertStore, BaselineStore, import_legacy_baseline
 
 SAMPLE_LOG = REPO_DIR / "data" / "samples" / "access.log"
 SAMPLE_NORMAL = REPO_DIR / "data" / "samples" / "normal_traffic.log"
@@ -36,17 +36,21 @@ state: dict = {}
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state["kb"] = KnowledgeBase.load()
-    state["store"] = AlertStore(settings.data_dir / "threatlens.db")
+    # Fails start-up with a DatabaseError (password redacted) if the database can't be reached.
+    db = Database(database_url(settings), settings.db_pool_max)
+    migrate(db)
+    state["db"] = db
+    state["store"] = AlertStore(db)
+    state["baselines"] = BaselineStore(db)
+    import_legacy_baseline(settings.data_dir / "baseline.json", state["baselines"])
+    state["baseline"] = state["baselines"].get()
     state["provider_error"] = None
-    try:
-        state["baseline"] = Baseline.load(_baseline_path())
-    except (ValueError, KeyError, json.JSONDecodeError):  # corrupt or foreign file: start without one
-        state["baseline"] = None
     try:
         state["provider"] = get_provider()
     except (LLMError, ImportError) as exc:  # e.g. LLM_PROVIDER=grok without XAI_API_KEY
         state["provider"], state["provider_error"] = None, str(exc)
     yield
+    db.close()
 
 
 app = FastAPI(title="ThreatLens", version="0.1.0", lifespan=lifespan)
@@ -77,10 +81,6 @@ async def rate_limit(request: Request, call_next):
     return await call_next(request)
 
 
-def _baseline_path():
-    return settings.data_dir / "baseline.json"
-
-
 def _baseline_info() -> dict:
     b = state.get("baseline")
     return {"learned": False} if b is None else {"learned": True, **b.summary()}
@@ -88,7 +88,7 @@ def _baseline_info() -> dict:
 
 def _learn_text(text: str) -> dict:
     baseline, used, skipped = learn_baseline(list(parse_lines(text.splitlines())), state.get("baseline"))
-    baseline.save(_baseline_path())
+    state["baselines"].save(baseline)
     state["baseline"] = baseline
     return {**_baseline_info(), "used": used, "skipped": skipped}
 
@@ -108,7 +108,8 @@ def health():
         info["available"] = provider.available()
     if state["provider_error"]:
         info["error"] = state["provider_error"]
-    return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status(), "baseline": _baseline_info()}
+    return {"status": "ok", "provider": info, "knowledge_base": state["kb"].status(), "baseline": _baseline_info(),
+            "database": {"backend": state["db"].dialect, "ok": state["db"].ping()}}
 
 
 @app.post("/api/ingest")
@@ -143,7 +144,7 @@ async def learn_from_upload(file: UploadFile):
 @app.delete("/api/baseline")
 def reset_baseline():
     state["baseline"] = None
-    _baseline_path().unlink(missing_ok=True)
+    state["baselines"].delete()
     return _baseline_info()
 
 
