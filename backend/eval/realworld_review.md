@@ -73,6 +73,48 @@ payloads.
 | Error burst | 6 | 1 | 17% |
 | All | 29 | 20 | 69% |
 
-Candidate fixes, not applied (each needs a fresh period to be measured): ignore 503 in error bursts (throttling,
-not application errors); HTML-unescape `&amp;` before splitting parameters; treat the Apache listing parameters
-`C`/`O` as free-form; rules for CMS scanning and PHP code injection.
+## Fixes from Tests 1 and 2
+
+1. Error bursts ignore 502/503/504 (throttling and gateway errors, not the application failing).
+2. The baseline HTML-unescapes `&amp;` before splitting parameters.
+3. The baseline no longer flags a value outside a small learned value set (that check added ~1% CSIC recall, and
+   it caused the `?C=S&O=A` false alarms).
+4. New rule `WEB-CODE-INJECTION`: `eval(`, `assert(`, `base64_decode(`, `system(`, `phpinfo(` and similar calls.
+5. New rule `WEB-CMS-PROBE`: requests for `wp-login.php`, `xmlrpc.php`, `phpmyadmin` and similar that the site
+   answered with 404. All IPs are grouped into one campaign alert instead of thousands of per-IP alerts.
+
+Re-running the months already reviewed (no longer clean estimates, since the fixes came from them):
+Feb-Mar 13 alerts, Apr-Jun 16, Jul-Sep 13, **all real**. Every earlier false alarm is gone, and the new rules caught
+PHP `eval` webshell uploads (`pagesize=${@eval($_POST[...])}`, `area=@eval($_POST[c])`), ThinkPHP `{~phpinfo()}`,
+the `.index.php?xo=echo(base64_decode(...))` probe missed in Test 2, and the WordPress botnet
+(1,811 / 2,944 / 4,385 IPs per quarter).
+
+Side effect checked on other data: CSIC normal traffic 0 false positives; ECML valid requests +1 false positive
+(a `system(` token in an ECML request labelled valid; ECML plants attack-like tokens in its valid traffic).
+
+## Test 3: learn Jan-Sep, score Oct-Dec (235,884 requests), downloaded after the fixes, scored once
+
+| Alert | Detector | Verdict |
+|---|---|---|
+| `NewsType.asp?SmallClass=' union select ... username+CHR(124)+password ... from admin` | rules: SQLi | attack |
+| `POST /cgi-bin/php?-d allow_url_include=on -d safe_mode=off ...` against php, php5, php-cgi, php.cgi, php4 | rules: traversal | attack (PHP-CGI, CVE-2012-1823) |
+| `wp-login.php` and friends, 15,536 requests from 4,987 IPs, all 404 | rules: CMS probe | probe (WordPress botnet) |
+| `Mozilla/5.0 zgrab/0.x` | rules: scanner | probe (internet-wide scanner) |
+| `Nmap Scripting Engine` user agent (5 IPs) | rules: scanner | probe |
+
+**9 of 9 real (100%).** Rules 9/9; the baseline and error burst raised nothing.
+
+Partial miss: the SQLi IP (58.218.200.115) also sent 47 other requests: FCKeditor file-manager upload probes, a
+`PUT` of a `.txt` file (webshell upload attempt, answered 405), and phpcms/dedecms exploit URLs. All failed with
+404/405. The IP is alerted through its SQLi request, but nothing names the upload probing.
+
+## Totals across the three clean tests (593,924 real requests)
+
+| Test | Requests | Alerts | Real |
+|---|---|---|---|
+| 1: Apr-Jun (before fixes) | 185,007 | 15 | 11 |
+| 2: Jul-Sep (before fixes) | 173,033 | 14 | 9 |
+| 3: Oct-Dec (after fixes) | 235,884 | 9 | 9 |
+| All | 593,924 | 38 | 29 (76%) |
+
+Signature rules: 24 of 24 real across all three tests.

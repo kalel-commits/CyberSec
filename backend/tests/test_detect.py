@@ -124,3 +124,27 @@ def test_retrying_one_throttled_download_is_not_an_error_burst():
     fuzz = [f'10.0.0.6 - - [16/Dec/2026:10:00:{i:02d} +0000] "GET /api?x={"A" * i} HTTP/1.1" 500 0 "-" "x"'
             for i in range(1, 8)]
     assert "WEB-ERROR-BURST" in {a.rule_id for a in detect(list(parse_lines(fuzz)))}
+
+
+def _ev(path, status=200, ip="10.0.0.1", ua="Mozilla/5.0", i=0):
+    return parse_line(f'{ip} - - [16/Dec/2026:10:00:{i:02d} +0000] "GET {path} HTTP/1.1" {status} 1 "-" "{ua}"', i + 1)
+
+
+def test_php_code_injection():
+    # secrepo.com, Jul-Sep 2017: /.index.php?xo=echo(base64_decode('...'));
+    assert "WEB-CODE-INJECTION" in {a.rule_id for a in detect([_ev("/.index.php?xo=echo(base64_decode('YWR6'));")])}
+    alerts = {a.rule_id: a for a in detect([_ev("/x.php?c=system('id')", status=200)])}
+    assert "WEB-CODE-INJECTION" in alerts and alerts["WEB-CODE-INJECTION"].severity == "critical"  # 2xx escalates
+    assert detect([_ev("/docs/operating-system-guide?eval=1")]) == []
+
+
+def test_cms_scanning_is_one_campaign_alert_and_needs_404():
+    events = [_ev("/wp-login.php", 404, ip=f"10.0.1.{i}", i=i) for i in range(30)]
+    alerts = [a for a in detect(events) if a.rule_id == "WEB-CMS-PROBE"]
+    assert len(alerts) == 1 and alerts[0].src_ip == "30 IPs" and alerts[0].count == 30
+    assert detect([_ev("/wp-login.php", 200)]) == []  # the site really runs WordPress: a login page, not a probe
+
+
+def test_throttled_503s_are_not_an_error_burst():
+    lines = [_ev(f"/data/file{i}.gz", 503, i=i) for i in range(10)]
+    assert "WEB-ERROR-BURST" not in {a.rule_id for a in detect(lines)}

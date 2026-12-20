@@ -19,8 +19,8 @@ from urllib.parse import parse_qsl
 from ..ingest.parser import decode
 
 MIN_OBSERVATIONS = 20   # a parameter seen fewer times is not judged: too little evidence of "normal"
-ENUM_MAX_VALUES = 10    # parameters with at most this many distinct values are treated as a fixed list...
-ENUM_MIN_OBS = 30       # ...once seen at least this often
+ENUM_MAX_VALUES = 10    # distinct values kept per parameter (informational; a new value alone is not flagged:
+                        # on real logs it caught ~1% more CSIC attacks but raised false alarms, e.g. Apache ?C=S&O=A)
 LENGTH_FACTOR = 1.5     # longer than 1.5x the longest normal value (and > 8 chars) is anomalous
 MAX_NAME = 40           # parameter names are attacker-controlled: shown truncated
 # A parameter the baseline hasn't seen is normal on real sites (share links, utm_*, fbclid, crawler sort links),
@@ -39,6 +39,7 @@ def char_class(ch: str) -> str:
 def split_request(path_with_query: str, body: str = "") -> tuple[str, list[tuple[str, str]]]:
     path, _, query = path_with_query.partition("?")
     source = query + ("&" + body if body else "")
+    source = source.replace("&amp;", "&")  # links HTML-escaped by email clients and CMSs
     return path, [(k, decode(v)) for k, v in parse_qsl(source, keep_blank_values=True)]
 
 
@@ -100,8 +101,6 @@ class Baseline:
                 reasons.append(f"parameter '{shown}': characters never seen in normal traffic: {kinds}")
             if len(value) > max(8, stats.max_len * LENGTH_FACTOR):
                 reasons.append(f"parameter '{shown}': much longer than normal (normal maximum {stats.max_len} character{'s' if stats.max_len != 1 else ''})")
-            if (stats.values is not None and stats.count >= ENUM_MIN_OBS and value not in stats.values):
-                reasons.append(f"parameter '{shown}': value outside its {len(stats.values)} known values")
         return reasons
 
     # ---- persistence ----------------------------------------------------------------------

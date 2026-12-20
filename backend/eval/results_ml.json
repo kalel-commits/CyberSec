@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20T06:20:40+00:00",
+  "generated_at": "2026-12-20T07:36:01+00:00",
   "split": {
     "seed": 42,
     "train_normal": 5786,
@@ -14,7 +14,7 @@
     "paths": 21,
     "parameters": 41,
     "judged_parameters": 39,
-    "learned_at": "2026-12-20T06:20:39+00:00"
+    "learned_at": "2026-12-20T07:36:00+00:00"
   },
   "csic_test": {
     "url_and_body": {
@@ -30,25 +30,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 1720,
+        "tp": 1682,
         "fp": 0,
         "tn": 1929,
-        "fn": 1471,
+        "fn": 1509,
         "precision": 1.0,
-        "recall": 0.539,
-        "f1": 0.7005,
-        "accuracy": 0.7127,
+        "recall": 0.5271,
+        "f1": 0.6903,
+        "accuracy": 0.7053,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 2012,
+        "tp": 1974,
         "fp": 0,
         "tn": 1929,
-        "fn": 1179,
+        "fn": 1217,
         "precision": 1.0,
-        "recall": 0.6305,
-        "f1": 0.7734,
-        "accuracy": 0.7697,
+        "recall": 0.6186,
+        "f1": 0.7644,
+        "accuracy": 0.7623,
         "specificity": 1.0
       }
     },
@@ -65,25 +65,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 882,
+        "tp": 862,
         "fp": 0,
         "tn": 1929,
-        "fn": 2309,
+        "fn": 2329,
         "precision": 1.0,
-        "recall": 0.2764,
-        "f1": 0.4331,
-        "accuracy": 0.549,
+        "recall": 0.2701,
+        "f1": 0.4254,
+        "accuracy": 0.5451,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 1134,
+        "tp": 1114,
         "fp": 0,
         "tn": 1929,
-        "fn": 2057,
+        "fn": 2077,
         "precision": 1.0,
-        "recall": 0.3554,
-        "f1": 0.5244,
-        "accuracy": 0.5982,
+        "recall": 0.3491,
+        "f1": 0.5175,
+        "accuracy": 0.5943,
         "specificity": 1.0
       }
     }
@@ -102,25 +102,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 1667,
+        "tp": 1631,
         "fp": 0,
         "tn": 1929,
-        "fn": 1524,
+        "fn": 1560,
         "precision": 1.0,
-        "recall": 0.5224,
-        "f1": 0.6863,
-        "accuracy": 0.7023,
+        "recall": 0.5111,
+        "f1": 0.6765,
+        "accuracy": 0.6953,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 1970,
+        "tp": 1934,
         "fp": 0,
         "tn": 1929,
-        "fn": 1221,
+        "fn": 1257,
         "precision": 1.0,
-        "recall": 0.6174,
-        "f1": 0.7634,
-        "accuracy": 0.7615,
+        "recall": 0.6061,
+        "f1": 0.7547,
+        "accuracy": 0.7545,
         "specificity": 1.0
       }
     },
@@ -137,25 +137,25 @@
         "specificity": 1.0
       },
       "baseline": {
-        "tp": 818,
+        "tp": 796,
         "fp": 0,
         "tn": 1929,
-        "fn": 2373,
+        "fn": 2395,
         "precision": 1.0,
-        "recall": 0.2563,
-        "f1": 0.4081,
-        "accuracy": 0.5365,
+        "recall": 0.2495,
+        "f1": 0.3993,
+        "accuracy": 0.5322,
         "specificity": 1.0
       },
       "rules_plus_baseline": {
-        "tp": 1089,
+        "tp": 1067,
         "fp": 0,
         "tn": 1929,
-        "fn": 2102,
+        "fn": 2124,
         "precision": 1.0,
-        "recall": 0.3413,
-        "f1": 0.5089,
-        "accuracy": 0.5895,
+        "recall": 0.3344,
+        "f1": 0.5012,
+        "accuracy": 0.5852,
         "specificity": 1.0
       }
     }
@@ -163,20 +163,20 @@
   "heldout_payloads": {
     "note": "SecLists payloads (never used for tuning) placed in one query parameter of a real CSIC test request",
     "recall": {
-      "rules": 0.4038,
-      "baseline": 0.9969,
-      "rules_plus_baseline": 0.9982
+      "rules": 0.414,
+      "baseline": 0.9965,
+      "rules_plus_baseline": 0.9978
     },
     "by_category": {
       "sqli": {
         "payloads": 530,
         "rules": 0.4623,
-        "baseline": 0.983,
-        "rules_plus_baseline": 0.983
+        "baseline": 0.9736,
+        "rules_plus_baseline": 0.9736
       },
       "xss": {
         "payloads": 1569,
-        "rules": 0.8591,
+        "rules": 0.8617,
         "baseline": 1.0,
         "rules_plus_baseline": 1.0
       },
@@ -188,7 +188,7 @@
       },
       "cmdi": {
         "payloads": 8262,
-        "rules": 0.2826,
+        "rules": 0.2962,
         "baseline": 1.0,
         "rules_plus_baseline": 1.0
       }

@@ -36,8 +36,9 @@ HTTPPARAMS = ("Morzeux/HttpParamsDataset", "926670a710283f87c05b554680facf3f9530
 SECREPO = "https://www.secrepo.com/self.logs/access.log.{day}.gz"
 # Jan: learning, Feb-Mar: validation (looked at while fixing false positives), Apr-Jun: final test (scored once).
 # Jul-Sep: fresh test after the error-burst fix (that fix came from looking at Apr-Jun).
+# Oct-Dec: final test after the fixes found on Apr-Sep (503s, &amp;, value lists, CMS scanning, code injection).
 SECREPO_DAYS = [f"2017-{m:02d}-{d:02d}" for m, days in ((1, 31), (2, 28), (3, 31), (4, 30), (5, 31), (6, 30),
-                                                       (7, 31), (8, 31), (9, 30))
+                                                       (7, 31), (8, 31), (9, 30), (10, 31), (11, 30), (12, 31))
                 for d in range(1, days + 1)]
 
 FILES: dict[str, tuple[tuple[str, str], str]] = {

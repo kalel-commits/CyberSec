@@ -173,8 +173,11 @@ def secrepo() -> dict:
             # Apr-Jun was the first test (reviewed: 11 of 15 alerts real, all 4 false ones error bursts). The
             # error-burst fix came from it, so re-running it now is no longer a clean estimate.
             "test_apr_jun_after_fix": _secrepo_phase(["2017-01", "2017-02", "2017-03"], ["2017-04", "2017-05", "2017-06"]),
-            # Fresh test after all changes, scored once.
-            "test_jul_sep": _secrepo_phase([f"2017-{m:02d}" for m in range(1, 7)], ["2017-07", "2017-08", "2017-09"])}
+            # Second test (reviewed: 9 of 14 alerts real). The 503-burst, &amp;, CMS-probe and code-injection
+            # fixes came from it, so re-running it now is no longer a clean estimate either.
+            "test_jul_sep_after_fix": _secrepo_phase([f"2017-{m:02d}" for m in range(1, 7)], ["2017-07", "2017-08", "2017-09"]),
+            # Fresh test after all changes, downloaded after the fixes and scored once.
+            "test_oct_dec": _secrepo_phase([f"2017-{m:02d}" for m in range(1, 10)], ["2017-10", "2017-11", "2017-12"])}
 
 
 def main() -> int:

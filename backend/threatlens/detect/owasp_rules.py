@@ -40,6 +40,13 @@ class SignatureRule:
     field: str = "all"  # "all" | "path" | "ua"
     escalate_on_success: bool = False  # raise severity if any match got a 2xx
     unless: tuple[str, ...] = ()  # stay quiet if one of these more specific rules matched the same request
+    only_status: tuple[int, ...] = ()  # fire only for these response codes (e.g. 404: the probed thing isn't here)
+    campaign: bool = False  # one alert for all source IPs (botnet scanning), not one per IP
+
+    def matches(self, event: LogEvent) -> bool:
+        if self.only_status and event.status not in self.only_status:
+            return False
+        return bool(self.pattern.search(_field_text(event, self.field)))
 
 
 def _rx(p: str) -> re.Pattern[str]:
@@ -81,6 +88,14 @@ SIGNATURES: list[SignatureRule] = [
         r"\$\{\s*(jndi|\$\{[^}]*\}\s*ndi|[^}]*:-j\}ndi)|\$\{(lower|upper|env|sys|::-)"), "all"),
     SignatureRule("WEB-DESERIALIZATION", "Insecure deserialization payload", A08, ("T1190",), "high", _rx(
         r"rO0AB[A-Za-z0-9+/=]{8,}|aced0005|\bO:\d+:\"[A-Za-z_\\]+\":\d+:\{"), "all"),
+    SignatureRule("WEB-CODE-INJECTION", "Code injection (PHP eval / system call)", A05, ("T1190", "T1059"), "high", _rx(
+        r"\b(eval|assert|base64_decode|gzinflate|str_rot13|shell_exec|passthru|system|popen|proc_open|phpinfo"
+        r"|call_user_func(_array)?|create_function|file_put_contents)\s*\("),
+        "all", escalate_on_success=True, unless=("WEB-DESERIALIZATION", "WEB-CMDI", "WEB-WEBSHELL", "WEB-LOG4SHELL")),
+    SignatureRule("WEB-CMS-PROBE", "Scanning for CMS or admin panels that don't exist here", A02, ("T1595.003",), "low", _rx(
+        r"/(wp-login\.php|wp-admin/|xmlrpc\.php|wp-content/plugins/|setup-config\.php|phpmyadmin|pma/|myadmin/"
+        r"|administrator/index\.php)"),
+        "path", unless=("WEB-SENSITIVE-FILE", "WEB-BACKUP-FILE"), only_status=(404,), campaign=True),
     SignatureRule("WEB-WEBSHELL", "Possible web shell command", A05, ("T1505.003", "T1059.004"), "critical", _rx(
         r"/(uploads?|images?|static|tmp)/[^?\s]*\.(php|jsp|aspx?|phtml)\?(cmd|exec|c|command)="), "path"),
     SignatureRule("WEB-SECRET-IN-URL", "Credential or token sent in URL", A04, ("T1552",), "medium", _rx(
@@ -135,7 +150,7 @@ def _in_window(events: list[LogEvent], threshold: int) -> bool:
 
 
 def signature_hit(event: LogEvent) -> bool:
-    return any(r.pattern.search(_field_text(event, r.field)) for r in SIGNATURES)
+    return any(r.matches(event) for r in SIGNATURES)
 
 
 def learn_baseline(events: list[LogEvent], baseline: Baseline | None = None) -> tuple[Baseline, int, int]:
@@ -167,12 +182,12 @@ def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | N
         injected = injection.scan_finding(f"{ev.path} {ev.referer} {ev.user_agent}")
         matched: list[_Bucket] = []
 
-        hits = [r for r in SIGNATURES if r.pattern.search(_field_text(ev, r.field))]
+        hits = [r for r in SIGNATURES if r.matches(ev)]
         hit_ids = {r.id for r in hits}
         for rule in hits:
             if hit_ids & set(rule.unless):
                 continue  # a more specific rule already explains this request
-            b = bucket(rule.id, rule.title, rule.owasp, rule.attack, rule.severity, ev.ip)
+            b = bucket(rule.id, rule.title, rule.owasp, rule.attack, rule.severity, "*" if rule.campaign else ev.ip)
             b.events.append(ev)
             if rule.escalate_on_success and 200 <= ev.status < 300 and b.severity == rule.severity:
                 b.severity = _raise(rule.severity)
@@ -201,7 +216,7 @@ def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | N
                 failed_logins[ev.ip].append(ev)
             elif ev.status in (200, 302):
                 successful_logins[ev.ip].append(ev)
-        if ev.status >= 500:
+        if ev.status >= 500 and ev.status not in (502, 503, 504):  # gateway/throttling, not application errors
             server_errors[ev.ip].append(ev)
 
     for ip, fails in failed_logins.items():
@@ -230,7 +245,7 @@ def detect(events: list[LogEvent], max_evidence: int = 8, baseline: Baseline | N
             owasp=b.owasp,
             attack=list(b.attack),
             severity=b.severity,
-            src_ip=b.ip,
+            src_ip=b.ip if b.ip != "*" else f"{len({e.ip for e in evs})} IPs",
             first_seen=min(times).isoformat() if times else None,
             last_seen=max(times).isoformat() if times else None,
             count=len(evs),

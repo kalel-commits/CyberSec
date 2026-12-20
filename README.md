@@ -64,9 +64,9 @@ attack), its constants were set by looking at **validation** only, and the **tes
 | CSIC test split (1,929 normal / 3,191 attacks) | Precision | Recall | F1 | False positives |
 |---|---|---|---|---|
 | Rules, URL + body | 1.000 | 0.271 | 0.426 | 0 |
-| **Rules + baseline, URL + body** | **1.000** | **0.630** | **0.773** | **0** |
+| **Rules + baseline, URL + body** | **1.000** | **0.619** | **0.764** | **0** |
 | Rules, URL only (access log) | 1.000 | 0.170 | 0.290 | 0 |
-| **Rules + baseline, URL only** | **1.000** | **0.355** | **0.524** | **0** |
+| **Rules + baseline, URL only** | **1.000** | **0.349** | **0.517** | **0** |
 | Supervised char n-gram model, URL + body (comparison) | 1.000 | 0.176 | 0.299 | 0 |
 
 Validation and test agree within about one point, so the constants aren't overfitted to the test data.
@@ -77,8 +77,10 @@ URL-only recall is capped because POST bodies never reach an access log.
 A first version also flagged every never-seen parameter and reached F1 0.948 here, but on real traffic (below) most
 of those alerts were harmless share links and tracking parameters. It now flags a new parameter only when its name is
 malformed, which costs CSIC's renamed-parameter attacks (`pwdA=`) and is the right trade for real sites.
+A check for values outside a small learned value set was also removed: worth about 1 point of CSIC recall, and
+it raised false alarms on real directory-listing links.
 
-Held-out SecLists payloads placed in a real query parameter of a test request: rules 40.4%, rules + baseline 99.8%.
+Held-out SecLists payloads placed in a real query parameter of a test request: rules 41.4%, rules + baseline 99.8%.
 That figure is optimistic by design (the payload lands in a well-learned parameter); the CSIC numbers are the fair ones.
 
 ### Real-world data (`backend/eval/run_realworld.py`)
@@ -89,33 +91,41 @@ Everything in this section was downloaded, not generated, and none of it was use
 alert was reviewed by hand; each verdict is recorded in [`backend/eval/realworld_review.md`](backend/eval/realworld_review.md).
 The baseline learns from all earlier months, then the next months are scored, as a live deployment would.
 
-| Two clean test periods, Apr-Jun + Jul-Sep 2017 (358,040 requests) | Alerts | Real attacks or probes | Precision |
-|---|---|---|---|
-| Signature rules | 15 | 15 | **100%** |
-| Learned baseline | 8 | 4 | 50% |
-| Error burst | 6 | 1 | 17% |
-| All | 29 | 20 | 69% |
+Three test quarters, each scored once:
 
-- The 4 real baseline alerts were exploits the rules missed: PHP-CGI argument injection (CVE-2012-1823) and Struts2
-  OGNL injection (CVE-2013-2251). Its false alarms: Apache directory-listing sort links and an HTML-escaped email link.
-- Real attacks found by the rules: Shellshock, Joomla object injection (CVE-2015-8562), ThinkPHP log disclosure,
-  probes for `.git`, `.htaccess`, `backup.sql` and `.bak` files.
-- Missed: a botnet sent 11,633 requests for `/wp-login.php` from 2,922 IPs (the site doesn't run WordPress), and a
-  PHP code-injection probe (`echo(base64_decode(...))`). There's no rule for untargeted CMS scanning or PHP code injection.
-- How the tests were kept honest: Feb-Mar was used to find and fix false positives (validation). Apr-Jun was then
-  scored once; it exposed the error-burst rule (download managers throttled with 503s). Jul-Sep was then scored
-  once after all changes. The error-burst change made (errors must span 3+ URLs) doesn't cover those download
-  managers; ignoring 503s would, and is the first candidate fix for a future period.
+| Clean test period | Requests | Alerts | Real attacks or probes |
+|---|---|---|---|
+| Apr-Jun 2017 | 185,007 | 15 | 11 |
+| Jul-Sep 2017 | 173,033 | 14 | 9 |
+| **Oct-Dec 2017, after the fixes below** | **235,884** | **9** | **9 (100%)** |
+| All | 593,924 | 38 | 29 (76%) |
+
+Signature rules: 24 of 24 alerts real across all three. Every false alarm came from the baseline or the
+error-burst rule, which is why the planned live agent will notify only on signature rules and show the other two as
+"needs review".
+
+- Real attacks found: SQL injection against `admin` tables, Shellshock, Joomla object injection (CVE-2015-8562),
+  PHP-CGI argument injection (CVE-2012-1823), Struts2 OGNL injection (CVE-2013-2251, caught only by the baseline),
+  PHP `eval` webshell uploads, a WordPress login botnet (up to 4,987 IPs a quarter, grouped into one alert),
+  zgrab and Nmap scans, and probes for `.git`, `.htaccess`, `backup.sql` and `.bak` files.
+- Fixes made after Apr-Jun and Jul-Sep: error bursts ignore 503s (download managers being throttled); the
+  baseline unescapes `&amp;` and no longer flags new values of small enumerations; new rules for PHP code injection
+  and CMS login/admin scanning. Re-running the earlier quarters after the fixes: all 42 alerts real (not a clean
+  estimate, as the fixes came from them). Oct-Dec was downloaded only after the fixes were final, then scored once.
+- Still missed in Oct-Dec: FCKeditor upload probes and a `PUT` webshell upload attempt from an IP that was alerted
+  for SQL injection anyway; all of them failed (404/405).
+- How the tests were kept honest: Feb-Mar was used for tuning (validation); each test quarter was scored once
+  before anything was changed because of it.
 
 **ECML/PKDD 2007 Discovery Challenge** (labelled, a different site from CSIC; official train/test files):
 
 | Official test file (10,502 normal / 15,110 attacks) | Precision | Recall | False positives |
 |---|---|---|---|
-| Rules, URL + body | 0.997 | 0.361 | 15 |
+| Rules, URL + body | 0.997 | 0.361 | 16 |
 
 First contact gave 309 false positives: the organisers planted attack words inside random tokens of normal traffic
 (`9WxDc6Xboot.iniUrD`), and the traversal rule matched `boot.ini` anywhere. It now needs the file name as a path
-component. The rest come from "normal" requests that contain `../` or `file=boot.ini`, which I treat as label noise.
+component. One more comes from the code-injection rule matching a planted `system(`. The rest come from "normal" requests that contain `../` or `file=boot.ini`, which I treat as label noise.
 Recall is low partly because ECML includes LDAP, XPath and SSI injection, for which ThreatLens has no rules. The
 baseline adds nothing here: the organisers obfuscated every path, so no page repeats.
 
@@ -240,7 +250,7 @@ The free instance sleeps when idle, and alerts reset on restart. That's fine for
 
 ```bash
 cd backend
-pytest -q                          # 75 tests: parser, rules, every guard, RAG, providers, API
+pytest -q                          # 77 tests: parser, rules, every guard, RAG, providers, API
 python eval/run_eval.py            # writes eval/results.json (shown in the UI)
 python -m threatlens.guard.integrity --write   # after an intended knowledge-base edit
 ```
