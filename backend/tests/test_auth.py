@@ -158,7 +158,8 @@ def test_alerts_scoped_by_site(world, db):
     assert store.upsert_many([make_alert()], a_id) == 1
     assert store.upsert_many([make_alert()], b_id) == 1  # same detection, other customer: its own row
     in_a = store.list([a_id])
-    assert len(in_a) == 1 and in_a[0].id == scoped_alert_id(a_id, "abc123")
+    assert len(in_a) == 1 and in_a[0].id == scoped_alert_id(a_id, "abc123") and in_a[0].site_id == a_id
+    assert store.get(in_a[0].id, [a_id]).site_id == a_id
     assert scoped_alert_id(a_id, "abc123") != scoped_alert_id(b_id, "abc123")
     assert store.get(scoped_alert_id(b_id, "abc123"), [a_id]) is None
     assert store.site_of(scoped_alert_id(b_id, "abc123")) == b_id
@@ -174,7 +175,7 @@ def test_stage1_alerts_land_in_default_site(tmp_path):
         c.execute("INSERT INTO alerts VALUES (?, ?)", ("old1", make_alert("old1").model_dump_json()))
     db = Database(f"sqlite:///{path}")
     migrate(db)
-    assert [a.id for a in AlertStore(db).list(["default"])] == ["old1"]
+    assert [(a.id, a.site_id) for a in AlertStore(db).list(["default"])] == [("old1", "default")]
     assert scoped_alert_id("default", "old1") == "old1"
 
 

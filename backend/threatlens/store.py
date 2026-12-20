@@ -25,6 +25,11 @@ def scoped_alert_id(site_id: str, alert_id: str) -> str:
     return hashlib.sha1(f"{site_id}|{alert_id}".encode()).hexdigest()[:16]
 
 
+def _alert(row: tuple) -> Alert:
+    """The site column is the truth (alerts stored before sites existed have no site_id in their JSON)."""
+    return Alert.model_validate_json(row[1]).model_copy(update={"site_id": row[0]})
+
+
 def _in(ids: list[str]) -> str:
     return "(" + ", ".join("?" for _ in ids) + ")"
 
@@ -38,7 +43,7 @@ class AlertStore:
         added = 0
         with self.db.transaction() as tx:
             for a in alerts:
-                a = a.model_copy(update={"id": scoped_alert_id(site_id, a.id)})
+                a = a.model_copy(update={"id": scoped_alert_id(site_id, a.id), "site_id": site_id})
                 added += tx.execute(
                     "INSERT INTO alerts (id, site_id, data) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
                     (a.id, site_id, a.model_dump_json()))
@@ -52,9 +57,9 @@ class AlertStore:
         """The alert, only if it belongs to one of these sites."""
         if not site_ids:
             return None
-        row = self.db.fetchone(f"SELECT data FROM alerts WHERE id = ? AND site_id IN {_in(site_ids)}",
+        row = self.db.fetchone(f"SELECT site_id, data FROM alerts WHERE id = ? AND site_id IN {_in(site_ids)}",
                                (alert_id, *site_ids))
-        return Alert.model_validate_json(row[0]) if row else None
+        return _alert(row) if row else None
 
     def site_of(self, alert_id: str) -> str | None:
         row = self.db.fetchone("SELECT site_id FROM alerts WHERE id = ?", (alert_id,))
@@ -63,8 +68,8 @@ class AlertStore:
     def list(self, site_ids: list[str]) -> list[Alert]:
         if not site_ids:
             return []
-        rows = self.db.fetchall(f"SELECT data FROM alerts WHERE site_id IN {_in(site_ids)}", tuple(site_ids))
-        alerts = [Alert.model_validate_json(r[0]) for r in rows]
+        rows = self.db.fetchall(f"SELECT site_id, data FROM alerts WHERE site_id IN {_in(site_ids)}", tuple(site_ids))
+        alerts = [_alert(r) for r in rows]
         return sorted(alerts, key=lambda a: (-SEVERITY_RANK[a.severity], a.first_seen or ""))
 
     def clear(self, site_id: str) -> None:

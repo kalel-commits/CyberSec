@@ -55,4 +55,5 @@ class Alert(BaseModel):
     guard_findings: list[GuardFinding] = Field(default_factory=list)
     details: list[str] = Field(default_factory=list)  # e.g. why the baseline flagged it
     status: Literal["new", "triaged", "confirmed", "false_positive"] = "new"
+    site_id: str | None = None  # set by the store; the site this alert was detected on
     triage: Triage | None = None

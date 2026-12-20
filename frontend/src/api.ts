@@ -45,9 +45,11 @@ export interface Alert {
   details?: string[];
   status: "new" | "triaged" | "confirmed" | "false_positive";
   triage: Triage | null;
+  site_id?: string | null;
 }
 
 export interface BaselineInfo {
+  site_id?: string;
   learned: boolean;
   requests?: number;
   paths?: number;
@@ -61,7 +63,33 @@ export interface BaselineInfo {
 export interface Health {
   provider: { name: string; model: string; available?: boolean };
   knowledge_base: { documents: number; retrieval: string; integrity_problems: string[] };
-  baseline?: BaselineInfo;
+  database?: { backend: string; ok: boolean };
+}
+
+export type Role = "admin" | "owner" | "demo";
+
+export interface Me {
+  username: string;
+  role: Role;
+}
+
+export interface Site {
+  id: string;
+  owner_id: string | null;
+  name: string;
+  is_demo: boolean;
+  key_prefix: string | null;
+  created_at: string;
+  last_seen_at: string | null;
+  lines_received: number;
+  writable: boolean;
+}
+
+export interface UserRow {
+  id: string;
+  username: string;
+  role: Role;
+  disabled: boolean;
 }
 
 export interface KbDoc {
@@ -71,8 +99,14 @@ export interface KbDoc {
   text: string;
 }
 
+/** Thrown on 401: the session is missing or expired, so the app shows the login screen. */
+export class AuthError extends Error {}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const headers = new Headers(init?.headers);
+  headers.set("X-Requested-With", "threatlens"); // the API refuses state-changing requests without it (CSRF)
+  const res = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  if (res.status === 401 && !path.startsWith("/api/auth/login")) throw new AuthError("Login required");
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.detail ?? `${res.status} ${res.statusText}`);
@@ -80,21 +114,39 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+const site = (siteId: string | null) => (siteId ? `?site_id=${encodeURIComponent(siteId)}` : "");
+const upload = (file: File): RequestInit => {
+  const form = new FormData();
+  form.append("file", file);
+  return { method: "POST", body: form };
+};
+
 export const api = {
   health: () => call<Health>("/api/health"),
-  alerts: () => call<Alert[]>("/api/alerts"),
-  loadSample: () => call<{ new_alerts: number }>("/api/ingest/sample", { method: "POST" }),
-  upload: (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return call<{ new_alerts: number }>("/api/ingest", { method: "POST", body: form });
-  },
-  clear: () => call("/api/alerts", { method: "DELETE" }),
-  learnBaseline: (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    return call<BaselineInfo>("/api/baseline", { method: "POST", body: form });
-  },
+  authConfig: () => call<{ demo: { username: string; password: string } | null }>("/api/auth/config"),
+  login: (username: string, password: string) => call<Me>("/api/auth/login", json("POST", { username, password })),
+  logout: () => call("/api/auth/logout", { method: "POST" }),
+  me: () => call<Me>("/api/auth/me"),
+  sites: () => call<Site[]>("/api/sites"),
+  createSite: (name: string) => call<{ site: Site; key: string }>("/api/sites", json("POST", { name })),
+  rotateKey: (id: string) => call<{ key: string }>(`/api/sites/${id}/rotate-key`, { method: "POST" }),
+  revokeKey: (id: string) => call<Site>(`/api/sites/${id}/revoke-key`, { method: "POST" }),
+  users: () => call<UserRow[]>("/api/users"),
+  createUser: (username: string, password: string, role: "owner" | "admin") =>
+    call<UserRow>("/api/users", json("POST", { username, password, role })),
+  setDisabled: (id: string, disabled: boolean) =>
+    call<UserRow>(`/api/users/${id}/${disabled ? "disable" : "enable"}`, { method: "POST" }),
+  alerts: (siteId: string | null) => call<Alert[]>(`/api/alerts${site(siteId)}`),
+  baseline: (siteId: string | null) => call<BaselineInfo>(`/api/baseline${site(siteId)}`),
+  loadSample: (siteId: string | null) => call<{ new_alerts: number }>(`/api/ingest/sample${site(siteId)}`, { method: "POST" }),
+  upload: (siteId: string | null, file: File) => call<{ new_alerts: number }>(`/api/ingest${site(siteId)}`, upload(file)),
+  clear: (siteId: string) => call(`/api/alerts${site(siteId)}`, { method: "DELETE" }),
+  learnBaseline: (siteId: string | null, file: File) => call<BaselineInfo>(`/api/baseline${site(siteId)}`, upload(file)),
   triage: (id: string) => call<Alert>(`/api/alerts/${id}/triage`, { method: "POST" }),
   decide: (id: string, decision: "confirmed" | "false_positive") =>
     call<Alert>(`/api/alerts/${id}/decision`, {
