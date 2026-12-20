@@ -55,6 +55,9 @@ def bootstrap(db: Database) -> None:
         if admin is None:  # first start only: a password changed later is never overwritten from env
             admin = accounts.create_user(settings.admin_username, settings.admin_password, "admin")
             log.info("Created admin account %r", admin.username)
+        elif admin.role != "admin":  # the name belongs to a customer: give them nothing
+            log.warning("ADMIN_USERNAME %r belongs to a non-admin account; ignoring it", admin.username)
+            admin = None
     elif not accounts.list():
         log.warning("No accounts exist. Set ADMIN_USERNAME and ADMIN_PASSWORD, or run "
                     "`python -m threatlens.admin create-user NAME --role admin`.")
@@ -64,7 +67,7 @@ def bootstrap(db: Database) -> None:
         demo = accounts.by_username(settings.demo_username)
         if demo is None:
             accounts.create_user(settings.demo_username, settings.demo_password, "demo")
-        elif demo.role == "demo":
+        elif demo.role == "demo" and accounts.authenticate(settings.demo_username, settings.demo_password) is None:
             accounts.set_password(demo.id, settings.demo_password)  # public by design: keep it as configured
         if not sites.demo():
             sites.create(admin.id if admin else None, DEMO_SITE_NAME, is_demo=True)
@@ -72,6 +75,7 @@ def bootstrap(db: Database) -> None:
             if not state["store"].list([site.id]):  # seed once, so the public demo has something to show
                 _learn_text(site.id, SAMPLE_NORMAL.read_text(encoding="utf-8"))
                 _ingest_text(site.id, SAMPLE_LOG.read_text(encoding="utf-8"))
+            state["store"].reset_statuses(site.id)  # undo visitors' decisions on every start
     accounts.purge_expired_sessions()
 
 
@@ -108,7 +112,9 @@ def client_ip(request: Request, trust_proxy: bool | None = None) -> str:
     """The caller's IP. Behind a proxy, the last X-Forwarded-For hop is the one the proxy added: earlier
     entries come from the client and can be forged."""
     if settings.trust_proxy if trust_proxy is None else trust_proxy:
-        hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+        # Every header line counts: a proxy may add its own line rather than append to the client's.
+        joined = ",".join(request.headers.getlist("x-forwarded-for"))
+        hops = [h.strip() for h in joined.split(",") if h.strip()]
         if hops:
             return hops[-1]
     return request.client.host if request.client else "unknown"
@@ -167,13 +173,26 @@ def require_role(*roles: str):
 # ---- login -----------------------------------------------------------------------------------------
 
 _login_failures: dict[str, deque[float]] = defaultdict(deque)
+_demo_triage: deque[float] = deque()
 
 
 def _recent_failures(key: str) -> int:
-    window, now = _login_failures[key], time.monotonic()
+    window, now = _login_failures.get(key), time.monotonic()
+    if window is None:
+        return 0
     while window and now - window[0] > LOGIN_WINDOW_S:
         window.popleft()
+    if not window:
+        del _login_failures[key]  # keep the table from growing with every IP and username ever seen
+        return 0
     return len(window)
+
+
+def _login_blocked(ip_key: str, user_key: str) -> bool:
+    """An IP that keeps guessing is blocked. A username under attack doesn't lock its owner out: it only stops
+    IPs that have already guessed wrong, so a clean IP (the real user) can still sign in."""
+    ip_failures = _recent_failures(ip_key)
+    return ip_failures >= LOGIN_MAX_FAILURES or (_recent_failures(user_key) >= LOGIN_MAX_FAILURES and ip_failures > 0)
 
 
 class Credentials(BaseModel):
@@ -189,15 +208,19 @@ def auth_config():
 
 @app.post("/api/auth/login")
 def login(body: Credentials, request: Request, response: Response):
-    keys = (f"ip:{client_ip(request)}", f"user:{body.username.lower()}")
-    if any(_recent_failures(k) >= LOGIN_MAX_FAILURES for k in keys):
+    keys = (f"ip:{client_ip(request)}", f"user:{body.username.strip().lower()}")
+    if _login_blocked(*keys):
         raise HTTPException(429, "Too many failed logins, try again in 15 minutes.")
+    # Count the attempt before checking it, so a burst of parallel guesses can't all pass the check above.
+    attempt = time.monotonic()
+    for k in keys:
+        _login_failures[k].append(attempt)
     user = state["accounts"].authenticate(body.username, body.password)
     if user is None:
-        now = time.monotonic()
-        for k in keys:
-            _login_failures[k].append(now)
         raise HTTPException(401, "Wrong username or password")
+    for k in keys:  # it wasn't a failure after all
+        if attempt in _login_failures.get(k, ()):
+            _login_failures[k].remove(attempt)
     token = state["accounts"].create_session(user.id, settings.session_hours)
     https = request.url.scheme == "https" or (settings.trust_proxy and request.headers.get("x-forwarded-proto") == "https")
     response.set_cookie(SESSION_COOKIE, token, max_age=settings.session_hours * 3600, httponly=True,
@@ -432,6 +455,13 @@ def get_alert(alert_id: str, acc: Access = Depends(get_access)):
 @app.post("/api/alerts/{alert_id}/triage", response_model=Alert)
 def triage_alert(alert_id: str, acc: Access = Depends(get_access)):
     alert = _alert(alert_id, acc)
+    if acc.user.role == "demo":  # everyone shares the demo login, so the budget is global, not per IP
+        now = time.monotonic()
+        while _demo_triage and now - _demo_triage[0] > 3600:
+            _demo_triage.popleft()
+        if len(_demo_triage) >= settings.demo_triage_per_hour:
+            raise HTTPException(429, "The public demo's AI triage budget is used up for this hour.")
+        _demo_triage.append(now)
     alert.triage = triage(alert, state["kb"], state["provider"])
     if alert.status == "new":
         alert.status = "triaged"

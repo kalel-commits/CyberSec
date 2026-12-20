@@ -75,6 +75,12 @@ class AlertStore:
     def clear(self, site_id: str) -> None:
         self.db.execute("DELETE FROM alerts WHERE site_id = ?", (site_id,))
 
+    def reset_statuses(self, site_id: str) -> None:
+        """Analyst decisions back to 'new' (AI triage kept): used to undo public-demo visitors' changes."""
+        for alert in self.list([site_id]):
+            if alert.status != "new":
+                self.save(alert.model_copy(update={"status": "new"}))
+
 
 class BaselineStore:
     """One learned baseline per site, as JSON (never pickle: loading one can't run code)."""

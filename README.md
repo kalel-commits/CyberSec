@@ -253,8 +253,9 @@ Accounts and sites:
   rotated and stored only as a hash. The key is for the log agent; it can't open the dashboard. Uploads without a
   site go to the owner's "Manual upload" site.
 - **Sessions.** HttpOnly, SameSite=Strict cookie, 12 hours (`SESSION_HOURS`). Failed logins are limited to 10 per
-  15 minutes per IP and per username. State-changing API calls need the header `X-Requested-With: threatlens`.
+  15 minutes per IP; a username under attack still lets its owner in from a clean IP. State-changing API calls need the header `X-Requested-With: threatlens`.
 - **Public demo.** `DEMO_USERNAME`, `DEMO_PASSWORD` and `DEMO_LOGIN_HINT=1` show a demo login on the sign-in page.
+  Demo visitors share `DEMO_TRIAGE_PER_HOUR` AI triage runs (default 20), and their decisions are undone on every restart.
 
 Storage: alerts and the learned baseline live in a database.
 
@@ -279,7 +280,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 151 tests: parser, rules, guards, RAG, providers, database, accounts, API
+pytest -q                          # 159 tests: parser, rules, guards, RAG, providers, database, accounts, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16

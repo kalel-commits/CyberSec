@@ -5,12 +5,16 @@ import base64
 import hashlib
 import hmac
 import secrets
+import threading
 
 N, R, P, SALT_BYTES, KEY_BYTES = 2**14, 8, 1, 16, 32
+# Each scrypt call needs ~16 MB. Without a cap, a burst of logins (one thread each) can exhaust a 512 MB instance.
+_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=KEY_BYTES, maxmem=64 * 1024 * 1024)
+    with _SLOTS:
+        return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, dklen=KEY_BYTES, maxmem=64 * 1024 * 1024)
 
 
 def hash_password(password: str) -> str:

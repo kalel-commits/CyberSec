@@ -74,6 +74,8 @@ class Settings:
     demo_password: str = field(default_factory=lambda: os.getenv("DEMO_PASSWORD", ""))
     demo_login_hint: bool = field(default_factory=lambda: _bool("DEMO_LOGIN_HINT", False))
     session_hours: int = field(default_factory=lambda: int(os.getenv("SESSION_HOURS", "12")))
+    # The public demo shares one LLM quota: AI triage runs by demo users, all together, per hour.
+    demo_triage_per_hour: int = field(default_factory=lambda: int(os.getenv("DEMO_TRIAGE_PER_HOUR", "20")))
     # Behind a reverse proxy (Render): take the client IP from the last X-Forwarded-For hop.
     trust_proxy: bool = field(default_factory=lambda: _bool("TRUST_PROXY", False))
 

@@ -25,4 +25,5 @@ USER app
 WORKDIR /app/backend
 EXPOSE 7860
 # Secrets (GROQ_API_KEY etc.) come from the platform's secret settings, never from the image.
-CMD ["sh", "-c", "uvicorn threatlens.api:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+# uvicorn's proxy-header mode is left off: the app reads X-Forwarded-For itself (TRUST_PROXY), taking the hop the proxy added.
+CMD ["sh", "-c", "uvicorn threatlens.api:app --host 0.0.0.0 --port ${PORT}"]

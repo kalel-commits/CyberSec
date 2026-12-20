@@ -239,10 +239,86 @@ def test_login_unknown_user_same_response(client):
     assert unknown.json() == wrong.json() == {"detail": "Wrong username or password"}
 
 
-def test_login_rate_limited(client):
+@pytest.fixture
+def from_ip(api, monkeypatch):
+    """Lets a test choose the caller's IP with an X-Test-IP header."""
+    monkeypatch.setattr(api, "client_ip", lambda request, trust_proxy=None: request.headers.get("x-test-ip", "198.51.100.1"))
+    return lambda ip: {**H, "X-Test-IP": ip}
+
+
+def test_login_rate_limited(client, from_ip):
+    attacker, owner = from_ip("203.0.113.66"), from_ip("192.0.2.10")
     for _ in range(10):
-        assert login(client, "admin", "wrong-password-1").status_code == 401
-    assert login(client, *ADMIN).status_code == 429
+        r = client.post("/api/auth/login", json={"username": "admin", "password": "wrong-password-1"}, headers=attacker)
+        assert r.status_code == 401
+    r = client.post("/api/auth/login", json={"username": "admin", "password": ADMIN[1]}, headers=attacker)
+    assert r.status_code == 429  # the guessing IP is blocked, even with the right password
+
+
+def test_attacker_cannot_lock_out_the_real_admin(client, from_ip):
+    """10 bad guesses for a username must not stop its owner signing in from a clean IP."""
+    for i in range(12):
+        client.post("/api/auth/login", json={"username": "ADMIN ", "password": "x"}, headers=from_ip(f"203.0.113.{i}"))
+    r = client.post("/api/auth/login", json={"username": "admin", "password": ADMIN[1]}, headers=from_ip("192.0.2.10"))
+    assert r.status_code == 200
+    # ...but once a username is under attack, a fresh IP gets one wrong guess, not ten
+    fresh = from_ip("203.0.113.200")
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "x"}, headers=fresh).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "admin", "password": ADMIN[1]}, headers=fresh).status_code == 429
+
+
+def test_scrypt_runs_at_most_two_at_once(monkeypatch):
+    """Each scrypt call takes ~16 MB: a burst of logins must not exhaust a 512 MB instance."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from threatlens.auth import passwords
+
+    running, peak, lock = 0, 0, threading.Lock()
+    real = passwords.hashlib.scrypt
+
+    def tracking(*args, **kwargs):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        try:
+            return real(*args, **kwargs)
+        finally:
+            with lock:
+                running -= 1
+
+    monkeypatch.setattr(passwords.hashlib, "scrypt", tracking)
+    stored = passwords.hash_password("correct horse battery")
+    with ThreadPoolExecutor(12) as pool:
+        list(pool.map(lambda _: passwords.verify_password("wrong", stored), range(12)))
+    assert peak <= 2
+
+
+def test_forwarded_for_reads_every_header_line(api):
+    from starlette.requests import Request
+
+    req = Request({"type": "http", "client": ("10.0.0.1", 1),
+                   "headers": [(b"x-forwarded-for", b"6.6.6.6"), (b"x-forwarded-for", b"1.1.1.1, 2.2.2.2")]})
+    assert api.client_ip(req, trust_proxy=True) == "2.2.2.2"
+
+
+def test_dockerfile_does_not_trust_forwarded_headers_blindly():
+    """uvicorn --forwarded-allow-ips='*' would put the client-chosen first X-Forwarded-For hop in request.client."""
+    from pathlib import Path
+
+    dockerfile = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
+    assert "forwarded-allow-ips='*'" not in dockerfile and "--proxy-headers" not in dockerfile
+
+
+def test_demo_triage_has_a_global_budget(client, api, from_ip):
+    login(client, "demo", "demo")
+    alert_id = client.get("/api/alerts").json()[0]["id"]
+    codes = [client.post(f"/api/alerts/{alert_id}/triage", headers=from_ip(f"203.0.113.{i}")).status_code
+             for i in range(api.settings.demo_triage_per_hour + 1)]
+    assert codes[:-1] == [200] * api.settings.demo_triage_per_hour and codes[-1] == 429
 
 
 def test_unsafe_request_needs_header(client):
@@ -331,6 +407,42 @@ def test_bootstrap_is_idempotent(api, db):
         assert login(c, "admin", "changed-password-1").status_code == 200
         assert login(c, *ADMIN).status_code == 401
         assert len(Sites(api.state["db"]).demo()) == 1
+
+
+def test_demo_changes_reset_on_restart(api):
+    from fastapi.testclient import TestClient
+
+    with TestClient(api.app) as c:
+        login(c, "demo", "demo")
+        alert_id = c.get("/api/alerts").json()[0]["id"]
+        c.post(f"/api/alerts/{alert_id}/decision", json={"decision": "false_positive"}, headers=H)
+    with TestClient(api.app) as c:
+        login(c, "demo", "demo")
+        assert {a["status"] for a in c.get("/api/alerts").json()} == {"new"}
+
+
+def test_demo_session_survives_restart(api):
+    from fastapi.testclient import TestClient
+
+    with TestClient(api.app) as c:
+        login(c, "demo", "demo")
+        cookie = c.cookies.get("tl_session")
+    with TestClient(api.app) as c:
+        c.cookies.set("tl_session", cookie)
+        assert c.get("/api/auth/me").status_code == 200
+
+
+def test_admin_env_naming_an_owner_gets_nothing(api, tmp_path):
+    from fastapi.testclient import TestClient
+
+    db = Database(f"sqlite:///{tmp_path / 'threatlens.db'}")
+    migrate(db)
+    Accounts(db).create_user("admin", "an-owner-password", "owner")  # ADMIN_USERNAME already taken by a customer
+    db.close()
+    with TestClient(api.app):
+        sites = Sites(api.state["db"])
+        assert sites.get("default").owner_id is None
+        assert all(s.owner_id is None for s in sites.demo())
 
 
 def test_admin_cli_creates_owner(api, monkeypatch, tmp_path):
