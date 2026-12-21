@@ -31,6 +31,7 @@ export interface Triage {
 export interface Alert {
   id: string;
   rule_id: string;
+  needs_review: boolean; // a noisy rule's alert waiting for an analyst (never notifies)
   title: string;
   owasp: string;
   attack: string[];
@@ -124,6 +125,17 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 const site = (siteId: string | null) => (siteId ? `?site_id=${encodeURIComponent(siteId)}` : "");
+
+/** Server-Sent Events of alert.created / alert.updated / site.seen for the sites this user may see. */
+export const streamUrl = (siteId: string | null) => `/api/stream${site(siteId)}`;
+
+export interface SiteSeen {
+  site_id: string;
+  last_seen_at: string | null;
+  lines_received: number;
+  dropped_lines: number;
+  agent_version: string | null;
+}
 const upload = (file: File): RequestInit => {
   const form = new FormData();
   form.append("file", file);

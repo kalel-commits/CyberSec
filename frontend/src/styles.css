@@ -72,6 +72,12 @@ aside { border-right: 1px solid var(--line); display: flex; flex-direction: colu
 }
 .row:hover { background: var(--hover); }
 .row.on { background: var(--hover); box-shadow: inset 2px 0 0 var(--accent); }
+.row.fresh { animation: fresh 4s ease-out; }
+@keyframes fresh { from { background: #fef3c7; } to { background: transparent; } }
+.badge { display: inline-block; min-width: 16px; padding: 0 5px; margin-left: 5px; border-radius: 8px;
+  background: var(--hover); color: var(--text); font-size: 11px; line-height: 16px; text-align: center; }
+button.tab.on .badge { background: var(--accent); color: #fff; }
+.live { font-size: 12px; color: var(--muted); margin-left: 8px; }
 .row-main { flex: 1; min-width: 0; }
 .row-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-meta { color: var(--muted); font-size: 12px; font-family: var(--mono); }
@@ -158,3 +164,4 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .keybox code { word-break: break-all; font-size: 13px; padding: 8px; background: var(--hover); border-radius: 6px; }
 td.actions { text-align: right; white-space: nowrap; }
 td.actions button + button { margin-left: 6px; }
+.review-note { padding: 10px 14px; margin: 0; font-size: 12px; border-bottom: 1px solid var(--border); }

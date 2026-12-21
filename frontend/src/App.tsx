@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, AuthError, type Alert, type BaselineInfo, type Health, type Me, type Site } from "./api";
+import { api, AuthError, streamUrl, type Alert, type BaselineInfo, type Health, type Me, type Site, type SiteSeen } from "./api";
 import AlertDetail from "./AlertDetail";
 import EvalView from "./EvalView";
 import Login from "./Login";
 import SitesView from "./SitesView";
 import UsersView from "./UsersView";
 
-type View = "alerts" | "sites" | "users" | "eval";
+type View = "alerts" | "review" | "sites" | "users" | "eval";
+
+const RANK: Record<string, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+const bySeverity = (a: Alert, b: Alert) =>
+  RANK[b.severity] - RANK[a.severity] || (a.first_seen ?? "").localeCompare(b.first_seen ?? "");
+const POLL_MS = 15000; // while the live stream is down (the free instance sleeps)
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined); // undefined: still checking the session
@@ -30,6 +35,8 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [live, setLive] = useState(false);
+  const [fresh, setFresh] = useState<Set<string>>(new Set());
   const fileInput = useRef<HTMLInputElement>(null);
   const baselineInput = useRef<HTMLInputElement>(null);
   const canWrite = me.role !== "demo";
@@ -55,6 +62,47 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  // Live updates: one stream per site filter and site list; poll every 15 s whenever it is down.
+  const siteKey = sites.map((s) => s.id).sort().join(",");
+  useEffect(() => {
+    let es: EventSource | null = null;
+    let poll: number | undefined;
+    const startPolling = () => {
+      if (poll === undefined) poll = window.setInterval(() => {
+        refresh();
+        if (es?.readyState === EventSource.CLOSED) connect(); // e.g. after the server woke up again
+      }, POLL_MS);
+    };
+    const onAlert = (e: MessageEvent) => {
+      const a: Alert = JSON.parse(e.data);
+      if (siteId && a.site_id !== siteId) return;
+      setAlerts((xs) => [...xs.filter((x) => x.id !== a.id), a].sort(bySeverity));
+      if (e.type === "alert.created") {
+        setFresh((f) => new Set(f).add(a.id));
+        window.setTimeout(() => setFresh((f) => { const n = new Set(f); n.delete(a.id); return n; }), 4000);
+      }
+    };
+    const onSeen = (e: MessageEvent) => {
+      const { site_id, ...seen }: SiteSeen = JSON.parse(e.data);
+      setSites((xs) => xs.map((s) => (s.id === site_id ? { ...s, ...seen } : s)));
+    };
+    function connect() {
+      es?.close();
+      es = new EventSource(streamUrl(siteId || null));
+      es.addEventListener("alert.created", onAlert as EventListener);
+      es.addEventListener("alert.updated", onAlert as EventListener);
+      es.addEventListener("site.seen", onSeen as EventListener);
+      es.onopen = () => {
+        setLive(true);
+        if (poll !== undefined) { window.clearInterval(poll); poll = undefined; refresh(); } // catch up on what was missed
+      };
+      es.onerror = () => { setLive(false); startPolling(); };
+    }
+    connect();
+    return () => { es?.close(); if (poll !== undefined) window.clearInterval(poll); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteId, siteKey]);
+
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -70,10 +118,13 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
 
   const signOut = () => api.logout().finally(onSignedOut);
   const replace = (updated: Alert) => setAlerts((xs) => xs.map((a) => (a.id === updated.id ? updated : a)));
-  const selected = alerts.find((a) => a.id === selectedId) ?? null;
+  const review = alerts.filter((a) => a.needs_review);
+  const shown = view === "review" ? review : alerts.filter((a) => !a.needs_review);
+  const selected = shown.find((a) => a.id === selectedId) ?? null;
   const siteName = new Map(sites.map((s) => [s.id, s.name]));
   const tabs: [View, string][] = [
     ["alerts", "Alerts"],
+    ["review", "Needs review"],
     ["sites", "Sites"],
     ...(me.role === "admin" ? [["users", "Users"] as [View, string]] : []),
     ["eval", "Evaluation"],
@@ -85,7 +136,10 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         <div className="brand">ThreatLens</div>
         <nav>
           {tabs.map(([v, label]) => (
-            <button key={v} className={view === v ? "tab on" : "tab"} onClick={() => setView(v)}>{label}</button>
+            <button key={v} className={view === v ? "tab on" : "tab"} onClick={() => setView(v)}
+              title={v === "review" ? "Alerts from the learned baseline and error bursts: right about half the time, so they wait for you and never notify" : undefined}>
+              {label}{v === "review" && review.length > 0 && <span className="badge">{review.length}</span>}
+            </button>
           ))}
         </nav>
         <select className="site-select" value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label="Site">
@@ -104,6 +158,9 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
                 : "no baseline"}
             </>
           )}
+          <span className="live" title={live ? "New alerts appear as they are detected" : "Live updates paused; refreshing every 15 s"}>
+            {live ? "live" : "reconnecting…"}
+          </span>
           <span className="who">{me.username} ({me.role})</span>
           <button className="link" onClick={signOut}>Sign out</button>
         </div>
@@ -114,10 +171,16 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       {view === "eval" && <EvalView />}
       {view === "sites" && <SitesView me={me} sites={sites} onChange={refresh} />}
       {view === "users" && me.role === "admin" && <UsersView me={me} />}
-      {view === "alerts" && (
+      {(view === "alerts" || view === "review") && (
         <main>
           <aside>
-            {canWrite && (
+            {view === "review" && (
+              <p className="muted review-note">
+                The learned baseline and error-burst rules are right about half the time on real traffic, so their
+                alerts wait here instead of notifying anyone. Confirm the real ones; dismiss the rest.
+              </p>
+            )}
+            {view === "alerts" && canWrite && (
               <div className="toolbar">
                 <button disabled={busy} onClick={() => run(() => api.loadSample(target))}>Load sample</button>
                 <button disabled={busy} onClick={() => fileInput.current?.click()}>Upload log</button>
@@ -134,14 +197,16 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) run(() => api.learnBaseline(target, f)); e.target.value = ""; }} />
               </div>
             )}
-            {alerts.length === 0 ? (
+            {shown.length === 0 ? (
               <p className="empty">
-                {canWrite ? "No alerts yet. Load the sample log or upload an Nginx/Apache access log." : "No alerts on this site."}
+                {view === "review" ? "Nothing waiting for review."
+                  : canWrite ? "No alerts yet. Load the sample log, upload an Nginx/Apache access log, or install the agent (Sites)." : "No alerts on this site."}
               </p>
             ) : (
               <ul className="list">
-                {alerts.map((a) => (
-                  <li key={a.id} className={a.id === selectedId ? "row on" : "row"} onClick={() => setSelectedId(a.id)}>
+                {shown.map((a) => (
+                  <li key={a.id} className={`row${a.id === selectedId ? " on" : ""}${fresh.has(a.id) ? " fresh" : ""}`}
+                    onClick={() => setSelectedId(a.id)}>
                     <span className={`sev ${a.severity}`} title={a.severity} />
                     <div className="row-main">
                       <div className="row-title">{a.title}</div>
