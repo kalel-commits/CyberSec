@@ -7,14 +7,19 @@ combined format) and sends new lines to ThreatLens, where they are checked for a
 
 - Reads the log files you name. It never writes to them and needs no root: read access through the `adm` group is enough.
 - Starts at the end of each file (add `--from-start` to also send what is already there).
-- Follows log rotation (rename or copytruncate) and restarts. Its position is saved in a small state file after
-  every successful send, so no line is lost or sent twice.
+- Follows log rotation and restarts. After a rename it keeps reading the old file until it has been quiet for
+  30 seconds (the web server writes to it until it reopens its logs); a copytruncate is noticed even if the file
+  grew back past the old position. Its position is saved in a small state file at start and after every
+  successful send, so no line is lost or sent twice.
 - Sends every 5 seconds or every 500 lines, gzip-compressed over HTTPS. If there is nothing to send for 60 seconds
   it sends an empty "still here" message, so ThreatLens can tell a quiet site from a dead agent.
-- If ThreatLens can't be reached (a free instance takes up to a minute to wake), it waits 1, 2, 4… up to 60 s and
-  keeps up to 10,000 lines in memory (`--buffer`). Beyond that the oldest are dropped and the count is reported.
-- Before anything leaves the server it masks passwords, tokens, API keys, JWTs, bearer tokens, emails and card
-  numbers (the same rules ThreatLens uses before AI triage). An attack payload hidden inside a `password=` or
+- If ThreatLens can't be reached (a free instance takes up to a minute to wake), it waits 1, 2, 4… up to 60 s (or
+  as long as ThreatLens asks). It holds at most 10,000 lines in memory (`--buffer`); the rest simply wait in the
+  log file, so an outage costs nothing as long as the logs aren't deleted. A backlog goes in batches of up to
+  5,000 lines.
+- Never follows a redirect (the key would go with it): fix `--url` to the final https address if it logs one.
+- Before anything leaves the server it masks passwords, tokens, API keys, signatures, JWTs, bearer tokens, emails
+  and card numbers, including parameters such as `new_password`, `user[password]` or `refreshToken` (the same rules ThreatLens uses before AI triage). An attack payload hidden inside a `password=` or
   `token=` parameter is masked too, so it can't be detected; everything else is sent as written.
 - Refuses a plain `http://` address for anything but localhost, so the site key never travels in clear text
   (`--allow-http` exists for private networks such as the docker-compose demo).
@@ -50,4 +55,4 @@ The unit runs the agent unprivileged, read-only except for its state directory, 
 THREATLENS_KEY=tl_... python threatlens_agent.py --url http://localhost:8000 --file path/to/access.log --from-start --once
 ```
 
-`--once` sends what is there and exits (exit code 0 when everything was accepted).
+`--once` sends everything the files hold and exits (exit code 0 when all of it was accepted).

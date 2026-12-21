@@ -28,7 +28,8 @@ RestrictAddressFamilies=AF_INET AF_INET6
 MemoryMax=128M
 CPUQuota=20%
 Nice=10
-IOSchedulingClass=idle
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 
 [Install]
 WantedBy=multi-user.target
