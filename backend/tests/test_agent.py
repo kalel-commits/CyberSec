@@ -366,6 +366,7 @@ def test_redirect_is_not_followed():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             seen.append(("POST", self.path))
+            self.rfile.read(int(self.headers["Content-Length"]))
             self.send_response(301)
             self.send_header("Location", "/landing")
             self.end_headers()
