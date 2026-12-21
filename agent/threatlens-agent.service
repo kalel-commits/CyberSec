@@ -1,0 +1,34 @@
+# ThreatLens log agent. Install notes: agent/README.md
+[Unit]
+Description=ThreatLens log agent (ships access logs to ThreatLens)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=threatlens
+Group=adm
+# THREATLENS_URL and THREATLENS_KEY live here (mode 600, owned by root): never on the command line.
+EnvironmentFile=/etc/threatlens-agent.env
+ExecStart=/usr/bin/python3 /opt/threatlens-agent/threatlens_agent.py --file /var/log/nginx/access.log --state /var/lib/threatlens-agent/state.json
+Restart=always
+RestartSec=5
+
+# It only reads logs and writes its position file; keep it that way, and keep it light.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/threatlens-agent
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=128M
+CPUQuota=20%
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

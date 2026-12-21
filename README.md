@@ -257,7 +257,14 @@ Accounts and sites:
 - **Public demo.** `DEMO_USERNAME`, `DEMO_PASSWORD` and `DEMO_LOGIN_HINT=1` show a demo login on the sign-in page.
   Demo visitors share `DEMO_TRIAGE_PER_HOUR` AI triage runs (default 20), and their decisions are undone on every restart.
 
-Sending logs from a server: each site has a key, and anything that can POST JSON can send its access log.
+Sending logs from a server: install the agent ([`agent/README.md`](agent/README.md)), one Python file with no
+dependencies that follows the access log and survives rotation and restarts:
+
+```bash
+THREATLENS_KEY=tl_your_site_key python3 threatlens_agent.py --url https://your-threatlens --file /var/log/nginx/access.log
+```
+
+Or send lines yourself: anything that can POST JSON with the site key works.
 
 ```bash
 curl https://your-threatlens/api/v1/ingest \
@@ -304,7 +311,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 201 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, API
+pytest -q                          # 218 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -332,6 +339,7 @@ backend/threatlens/
   merge.py                one alert per ongoing attack
   store.py                alerts and baselines in the database
   api.py                  FastAPI
+agent/                    log agent (standard library only) and its systemd unit
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
 frontend/src/             React + TypeScript, plain CSS
 data/samples/access.log   53-line demo log with 14 attack types

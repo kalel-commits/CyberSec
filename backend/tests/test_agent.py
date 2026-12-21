@@ -270,3 +270,13 @@ def test_agent_against_real_api(log, tmp_path, monkeypatch):
         agent.step(10)
         assert [a.rule_id for a in api.state["store"].list([site.id])] == ["WEB-SQLI"]
         assert api.state["sites"].get(site.id).agent_version == f"threatlens-agent/{ta.VERSION}"
+
+
+def test_service_unit_is_hardened():
+    unit = (REPO / "agent" / "threatlens-agent.service").read_text(encoding="utf-8")
+    for directive in ("User=threatlens", "Group=adm", "EnvironmentFile=/etc/threatlens-agent.env", "Restart=always",
+                      "NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=/var/lib/threatlens-agent",
+                      "ProtectHome=yes", "PrivateTmp=yes", "MemoryMax=128M", "CPUQuota=20%", "Nice=10"):
+        assert directive in unit, directive
+    [exec_line] = [line for line in unit.splitlines() if line.startswith("ExecStart=")]
+    assert "--key" not in exec_line and "tl_" not in exec_line
