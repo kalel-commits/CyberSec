@@ -6,6 +6,29 @@ A RAG-powered SOC assistant for web attacks. It reads web server access logs, de
 
 ## How it works
 
+**In plain words.** A web server writes a line to its access log for every visitor — who came, what they
+asked for, when. ThreatLens is a guard that reads that log as it is written and raises an alert the moment a
+line looks like an attack. It doesn't sit in front of the site or slow it down; it watches over the log's
+shoulder.
+
+There are two pieces:
+
+- **ThreatLens** — the control room: the app and dashboard, deployed once (Render + Postgres, or locally). This
+  is where alerts appear.
+- **The agent** — one small standard-library Python file that runs *on the website's own server*, follows its
+  access log, and streams each new line to the control room over HTTPS. Nothing to install, no inbound ports.
+
+So anyone can point their own site at one ThreatLens: in the dashboard you **Add a site** and copy its key,
+drop the agent next to their web server (`THREATLENS_KEY=... python3 threatlens_agent.py --url <your-threatlens>
+--file /var/log/nginx/access.log`), and within seconds their traffic is being watched. Known attacks are
+flagged from the first line; a per-site "normal traffic" baseline is learned over the first week to catch the
+unusual. Each owner sees only their own site's alerts. Critical ones can also ping Discord or Slack. It needs a
+server you control (a VM or VPS) where you can read the log and run a process — not a fully managed host like
+Vercel or Squarespace. Try all of this on one laptop with the [demo kit](demo/README.md); connect a real server
+with the [deploy guide](docs/deploy.md).
+
+The rest of this section is the technical path.
+
 ```
 agent (on the web server) ─► /api/v1/ingest ─► parser ─► OWASP rule engine ─────────────► alerts (Postgres/SQLite)
    or an uploaded access.log                         │      └─ no signature? ─► learned baseline ─┘   │
