@@ -213,6 +213,16 @@ python eval/run_triage_eval.py   # needs a real LLM_PROVIDER; writes eval/result
 
 On Windows, Defender blocks reading one PayloadsAllTheThings XSS list (`IntrudersXSS.txt`), so it's left out.
 
+## Try it in one command
+
+```bash
+cd demo && docker compose up --build     # a shop behind Nginx, its agent, ThreatLens and Postgres
+python attack.py                         # shoppers plus SQLi, XSS, traversal, SSRF, a scanner, a brute force...
+```
+
+Open http://127.0.0.1:7860 (`admin` / `demo-admin-password`) and watch the alerts arrive. In the local run, an
+attack showed up on the dashboard 1.2 seconds after it hit the shop. See [`demo/README.md`](demo/README.md).
+
 ## Run it
 
 Requirements: Python 3.11+, Node 20+, and optionally [Ollama](https://ollama.com).
@@ -343,6 +353,8 @@ Storage: alerts and the learned baseline live in a database.
 
 ### Deploy
 
+Step by step, with the checks to run afterwards: [`docs/deploy.md`](docs/deploy.md).
+
 The `Dockerfile` builds the UI and API into one container (embedding model baked in, runs as non-root on `$PORT`).
 On [Render](https://render.com): **New → Blueprint**, pick this repo, and enter `GROQ_API_KEY`, `DATABASE_URL`,
 `ADMIN_USERNAME` and `ADMIN_PASSWORD` when asked (`render.yaml` sets the rest, including the public demo login
@@ -358,7 +370,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 322 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
+pytest -q                          # 347 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -391,6 +403,7 @@ backend/threatlens/
   store.py                alerts and baselines in the database
   api.py                  FastAPI
 agent/                    log agent (standard library only) and its systemd unit
+demo/                     docker compose demo: Nginx shop, agent, ThreatLens, Postgres; attack.py
 backend/eval/             labelled datasets, public-dataset fetcher, evaluation runners
 frontend/src/             React + TypeScript, plain CSS
 data/samples/access.log   53-line demo log with 14 attack types
@@ -399,7 +412,7 @@ data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" 
 
 ## Roadmap
 
-- One-command demo kit (docker compose) and a written security review (design in `docs/superpowers/specs/`)
+- A written security review (design in `docs/superpowers/specs/`)
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage
