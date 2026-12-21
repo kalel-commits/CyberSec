@@ -1,6 +1,7 @@
 """Retention (each rule deletes exactly what it should), the storage guard, and the silent-agent alert."""
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -230,3 +231,92 @@ def test_agent_ingest_resolves_silent_alert(tmp_path, monkeypatch):
         assert r.status_code == 200
         (alert,) = [a for a in api.state["store"].list([site.id]) if a.rule_id == SILENT_RULE]
         assert alert.status == "resolved"
+
+
+# ---- status API and logs ------------------------------------------------------------------------------
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    import importlib
+    for k, v in {"THREATLENS_DATA": str(tmp_path), "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "admin-password-123",
+                 "RATE_LIMIT_PER_MIN": "10000", "DEMO_USERNAME": "demo", "DEMO_PASSWORD": "demo"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    import threatlens.api as api
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api)
+    from fastapi.testclient import TestClient
+    with TestClient(api.app) as client:
+        client.headers["X-Requested-With"] = "threatlens"
+        yield api, client
+
+
+def login(client, user, password):
+    assert client.post("/api/auth/login", json={"username": user, "password": password}).status_code == 200
+
+
+def test_status_admin_only(app):
+    api, client = app
+    api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    assert client.get("/api/status").status_code == 401
+    login(client, "alice", "alice-password-1")
+    assert client.get("/api/status").status_code == 403
+    client.post("/api/auth/logout")
+    login(client, "demo", "demo")
+    assert client.get("/api/status").status_code == 403
+
+
+def test_status_contents(app):
+    api, client = app
+    owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    site, key = api.state["sites"].create(owner.id, "Alice shop")
+    quiet, _ = api.state["sites"].create(owner.id, "Quiet shop")
+    stamp = datetime.fromtimestamp(time.time() - 11 * 60, timezone.utc).isoformat(timespec="seconds")
+    api.state["db"].execute("UPDATE sites SET last_seen_at = ? WHERE id = ?", (stamp, quiet.id))
+    line = '203.0.113.5 - - [21/Dec/2026:10:00:00 +0000] "GET / HTTP/1.1" 200 1 "-" "x"'
+    r = client.post("/api/v1/ingest", json={"lines": [line] * 30, "dropped": 2, "agent": "threatlens-agent/1.1.0"},
+                    headers={"Authorization": f"Bearer {key}"})
+    assert r.status_code == 200
+    login(client, "admin", "admin-password-123")
+    body = client.get("/api/status").json()
+    by_name = {s["name"]: s for s in body["sites"]}
+    shop = by_name["Alice shop"]
+    assert shop["owner"] == "alice" and shop["lines_per_min"] == 30 and shop["dropped_lines"] == 2
+    assert shop["agent_version"] == "threatlens-agent/1.1.0" and shop["baseline_state"] == "learning"
+    assert shop["silent"] is False and shop["last_seen_at"]
+    assert by_name["Quiet shop"]["silent"] is True
+    assert set(body["notifications"]) == {"queue", "sent_24h", "failed_24h"}
+    assert body["database"]["bytes"] > 0 and body["database"]["warning"] is False
+    assert body["cleanup"]["ran_at"] and "deleted" in body["cleanup"]
+    assert "key" not in json.dumps(body["sites"]).replace("has_key", "")  # no key material
+
+
+def test_health_has_no_customer_data(app):
+    api, client = app
+    owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    api.state["sites"].create(owner.id, "Very private shop")
+    text = client.get("/api/health").text
+    assert "Very private shop" not in text and "alice" not in text and "admin" not in text
+
+
+def test_json_logs():
+    import io
+    import logging as lg
+    from threatlens.logs import JsonFormatter
+    stream = io.StringIO()
+    handler = lg.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    logger = lg.getLogger("threatlens.test_json")
+    logger.addHandler(handler)
+    logger.setLevel(lg.INFO)
+    logger.info("hello %s", "world")
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        logger.exception("failed\nsecond line")
+    lines = stream.getvalue().strip().split("\n")
+    assert len(lines) == 2  # one JSON object per line, even with a newline in the message or a traceback
+    first, second = json.loads(lines[0]), json.loads(lines[1])
+    assert first["level"] == "INFO" and first["logger"] == "threatlens.test_json" and first["message"] == "hello world"
+    assert "time" in first and "ValueError: boom" in second["exc"]

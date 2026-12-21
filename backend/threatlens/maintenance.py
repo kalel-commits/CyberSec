@@ -10,6 +10,7 @@ import hashlib
 import logging
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 
 from .auth import Sites
@@ -47,6 +48,8 @@ class Maintenance:
     def __init__(self, db: Database, store: AlertStore, sites: Sites, settings, clock=time.time):
         self.db, self.store, self.sites, self.settings, self.clock = db, store, sites, settings, clock
         self.last_cleanup: dict | None = None
+        self._lines: dict[str, deque] = {}  # site id -> (monotonic time, lines) of the last minute's batches
+        self._lines_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -131,6 +134,21 @@ class Maintenance:
         for alert in self.store.open_by_rule(site_id, SILENT_RULE):
             note = f"The agent is sending again (since {_iso(self.clock())})."
             self.store.save(alert.model_copy(update={"status": "resolved", "details": [*alert.details, note]}))
+
+    # ---- throughput -----------------------------------------------------------------------------------
+
+    def record_lines(self, site_id: str, lines: int) -> None:
+        now = time.monotonic()
+        with self._lines_lock:
+            recent = self._lines.setdefault(site_id, deque())
+            recent.append((now, lines))
+            while recent and now - recent[0][0] > 60:
+                recent.popleft()
+
+    def lines_per_min(self, site_id: str) -> int:
+        now = time.monotonic()
+        with self._lines_lock:
+            return sum(n for t, n in self._lines.get(site_id, ()) if now - t <= 60)
 
     # ---- the background thread ------------------------------------------------------------------------
 

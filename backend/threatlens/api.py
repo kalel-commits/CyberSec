@@ -8,6 +8,7 @@ import zlib
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
@@ -25,6 +26,7 @@ from .events import EventBus, TooManyStreams, event_stream
 from .live import Pipeline
 from .notify.channels import Channels
 from .maintenance import Maintenance
+from . import logs
 from .notify import messages as notify_messages
 from .notify.notifier import Notifier, safe_error
 from .llm.providers import LLMError, get_provider
@@ -87,6 +89,7 @@ def bootstrap(db: Database) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    logs.configure(settings.log_json)
     state["kb"] = KnowledgeBase.load()
     # Fails start-up with a DatabaseError (password redacted) if the database can't be reached.
     db = Database(database_url(settings), settings.db_pool_max)
@@ -450,6 +453,34 @@ def health():
     return body if db_ok else JSONResponse(body, status_code=503)
 
 
+@app.get("/api/status")
+def status(user: User = Depends(require_role("admin"))):
+    """For the admin: is every agent sending, are notifications going out, is the database filling up."""
+    maintenance, sites, accounts = state["maintenance"], state["sites"], state["accounts"]
+    silent = {s.id for s in maintenance.silent_sites()}
+    owners = {u.id: u.username for u in accounts.list()}
+    site_rows = [{
+        "id": s.id, "name": s.name, "owner": owners.get(s.owner_id or ""), "is_demo": s.is_demo,
+        "has_key": s.key_prefix is not None, "last_seen_at": s.last_seen_at, "lines_received": s.lines_received,
+        "lines_per_min": maintenance.lines_per_min(s.id), "dropped_lines": s.dropped_lines,
+        "agent_version": s.agent_version, "baseline_state": s.baseline_state, "silent": s.id in silent,
+    } for s in sites.all()]
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+    counts = dict(state["db"].fetchall(
+        "SELECT status, COUNT(*) FROM notifications WHERE created_at >= ? GROUP BY status", (since,)))
+    size = state["db"].size_bytes()
+    quota = int(settings.db_quota_mb * 1024 * 1024)
+    return {
+        "sites": site_rows,
+        "notifications": {"queue": state["notifier"].queue.qsize(), "sent_24h": int(counts.get("sent", 0)),
+                          "failed_24h": int(counts.get("failed", 0))},
+        "database": {"backend": state["db"].dialect, "bytes": size, "quota_bytes": quota,
+                     "warning": size is not None and quota > 0 and size > 0.8 * quota},
+        "cleanup": maintenance.last_cleanup,
+        "streams": state["bus"].count(),
+    }
+
+
 @app.post("/api/ingest")
 async def ingest(file: UploadFile, site_id: str | None = None, acc: Access = Depends(get_access)):
     site = _write_site(acc, site_id)
@@ -526,6 +557,7 @@ async def agent_ingest(request: Request):
     result = await run_in_threadpool(state["pipeline"].process, site, lines, "agent")
     await run_in_threadpool(state["sites"].record_contact, site.id, len(lines), batch.dropped, batch.agent)
     await run_in_threadpool(state["maintenance"].agent_back, site.id)
+    state["maintenance"].record_lines(site.id, len(lines))
     seen = await run_in_threadpool(state["sites"].get, site.id)
     state["bus"].publish(site.id, "site.seen", {
         "site_id": seen.id, "last_seen_at": seen.last_seen_at, "lines_received": seen.lines_received,
