@@ -9,8 +9,9 @@ docker compose up --build        # first build takes a few minutes; later starts
 python attack.py                 # in another terminal: about a minute of shoppers and attacks
 ```
 
-Open http://127.0.0.1:7860 and log in as `admin` / `demo-admin-password` (or the read-only `demo` / `demo`).
-The shop itself is at http://127.0.0.1:8080.
+Open http://127.0.0.1:7860 and log in as `admin` / `demo-admin-password`. The shop itself is at
+http://127.0.0.1:8080. Attacks sent before the agent is up aren't lost: on its first start the agent sends
+everything the shop has logged so far.
 
 ## What runs
 
@@ -55,7 +56,8 @@ Never copy that line to a real site. There, `set_real_ip_from` must name only yo
 
 ## Options
 
-Put overrides in `demo/.env`, which git ignores:
+Put overrides in `demo/.env`, which git ignores. Passwords take effect when the stack is first created; to
+change them later, start fresh (`docker compose down -v`, which deletes the demo's data, then `up` again):
 
 ```bash
 ADMIN_PASSWORD=something-longer-than-12

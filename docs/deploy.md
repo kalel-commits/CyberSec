@@ -1,12 +1,15 @@
 # Deploying ThreatLens for free: Render + Neon
 
 This is the production set-up the project is built for: the app on Render's free web service (one Docker
-container) and its data in a free Neon Postgres database. It costs nothing. It isn't highly available, and the
-free instance sleeps when idle. The first request after that takes up to a minute.
+container) and its data in a free Neon Postgres database. It costs nothing, with two limits to know before you
+rely on it:
+- It isn't highly available, and the free instance sleeps when idle. The first request after that takes up to
+  a minute.
+- Neon's free compute hours don't cover round-the-clock monitoring. See "Neon's compute hours" below.
 
 ## 1. The database (Neon)
 
-1. Create a project at https://neon.tech (free plan: 0.5 GB storage). Pick the region closest to your Render
+1. Create a project at https://neon.tech (free plan: 1 GB storage per project, as of December 2026). Pick the region closest to your Render
    region (Frankfurt ↔ `eu-central-1`, Oregon ↔ `us-west-2`).
 2. Copy the **direct** connection string, not the pooled one. It has no `-pooler` in its host name.
    ThreatLens keeps its own small pool (`DB_POOL_MAX`, default 4), and the pooled endpoint's transaction mode
@@ -51,9 +54,12 @@ curl -s $TL/api/health          # "status": "ok", "database": {"backend": "postg
 cookie should be `HttpOnly`, `Secure` and `SameSite=Strict`. If `Secure` is missing, ThreatLens doesn't know
 it's behind HTTPS: check that `TRUST_PROXY=1`.
 
-**Client addresses.** Rate limits and login lockout must count your real address. They must not count an
-`X-Forwarded-For` value that a client wrote itself. Render's proxy appends the real address as the last hop, and
-ThreatLens reads only that one. To check, send 10 failed logins, each claiming a different address:
+**Client addresses.** Rate limits and login lockout must count each visitor's real address. They must not count:
+- an `X-Forwarded-For` value that a client wrote itself;
+- one address shared by everyone, such as the proxy's own address.
+
+Render's proxy appends the real address as the last hop, and ThreatLens reads only that one. The check has two
+steps. First, from your computer, send 10 failed logins, each claiming a different address:
 
 ```bash
 for i in $(seq 1 11); do
@@ -63,12 +69,17 @@ for i in $(seq 1 11); do
 done; echo
 ```
 
-- **Expected:** `401` ten times, then `429`. ThreatLens saw through the forged addresses and locked out your
-  real one.
+- **Expected:** `401` ten times, then `429` on the eleventh. ThreatLens saw through the forged addresses.
 - **If you get `401` eleven times,** client addresses are being taken from the forged header: check
   `TRUST_PROXY`, and that nothing else sits in front of Render.
 
-This locks your own address out of logging in for 15 minutes, so run it last.
+Second, within 15 minutes, try one wrong login from a different network, such as a phone on mobile data. It
+must get `401`, not `429`.
+- **If it gets `429`,** everyone is being counted as one address, so one attacker would lock out every user.
+  Either `TRUST_PROXY` is off, or another proxy adds its own hop after the client.
+
+This locks your computer's address out of logging in for 15 minutes, so run it last. The lockout is kept in
+memory, so a restart or deploy clears it too.
 
 ## 4. Connect a server
 
@@ -88,6 +99,16 @@ This locks your own address out of logging in for 15 minutes, so run it last.
   That's what you want for monitoring, but don't run a second free service on the same account.
 - **Sleeping.** With no agent connected, the instance sleeps after 15 minutes. Agents buffer in the log file
   while it wakes, so nothing is lost. Silent-agent checks don't run while it sleeps; they catch up on waking.
+- **Neon's compute hours.** As of December 2026, Neon's free plan gives each project 100 CU-hours a month
+  (400 hours at the smallest size, 0.25 CU). The compute sleeps after 5 idle minutes.
+  - A connected agent writes at least once a minute, so the database never sleeps. Running all month needs
+    about 186 CU-hours, so the free allowance runs out around day 16.
+  - Neon then suspends the compute until the next month. ThreatLens answers 503 and stores nothing; agents
+    keep their place in the log, but anything older than the log's rotation is lost.
+  - Uptime pingers and Render's health check also wake the database.
+  - For real round-the-clock monitoring, use Neon's paid plan or any other Postgres. The free plan suits demos
+    and part-time monitoring.
+  - Check the current numbers on https://neon.com/docs/introduction/free-plan before relying on them.
 - **Is ThreatLens itself up?** Point a free uptime monitor (e.g. UptimeRobot, 5-minute checks) at
   `$TL/api/health`. It answers 503 when the database is unreachable.
 - **Storage.** The **Status** page shows the database size against `DB_QUOTA_MB`. Retention keeps it bounded:

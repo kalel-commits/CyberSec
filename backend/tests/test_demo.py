@@ -74,3 +74,38 @@ def test_each_attacker_keeps_its_order(seed):
     brute = [r for r in plan if r.label == "brute force"]
     assert [r.headers["X-Demo-Password"] for r in brute] == [f"guess{i}" for i in range(8)] + [attack.DEMO_PASSWORD]
     assert [r.path for r in plan if r.label == "secrets probe"] == ["/.env", "/.git/config"]
+
+
+def test_setup_explains_a_rejected_admin_password(monkeypatch, capsys):
+    """The admin password is set on the first start only: after an override in demo/.env, say what to do."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(401)
+            self.end_headers()
+            self.wfile.write(b'{"detail": "Wrong username or password"}')
+
+        def log_message(self, *args):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    spec = importlib.util.spec_from_file_location("demo_setup", ROOT / "demo" / "setup.py")
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    monkeypatch.setattr(setup, "URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("ADMIN_USERNAME", "admin")
+    monkeypatch.setenv("ADMIN_PASSWORD", "changed-later-password")
+    try:
+        with pytest.raises(SystemExit) as exc:
+            setup.main()
+    finally:
+        server.shutdown()
+    assert "first start" in str(exc.value) and "down -v" in str(exc.value)

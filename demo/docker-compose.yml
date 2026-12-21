@@ -1,7 +1,8 @@
 # ThreatLens demo: a shop behind Nginx, the ThreatLens agent following its access log, and ThreatLens on Postgres.
 #   cd demo && docker compose up --build      then: python attack.py
 # Everything listens on 127.0.0.1 only. Passwords below are throwaway demo defaults; override them (and add
-# GROQ_API_KEY or NOTIFY_DISCORD_WEBHOOK) in demo/.env, which git ignores.
+# GROQ_API_KEY or NOTIFY_DISCORD_WEBHOOK) in demo/.env, which git ignores. Passwords are set when the stack is
+# first created: to change them later, remove the stack with its volumes and start again (see README).
 name: threatlens-demo
 
 services:
@@ -26,9 +27,6 @@ services:
       DATABASE_URL: postgresql://threatlens:${POSTGRES_PASSWORD:-demo-db-password}@postgres:5432/threatlens?sslmode=disable
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-demo-admin-password}
-      DEMO_USERNAME: demo
-      DEMO_PASSWORD: demo
-      DEMO_LOGIN_HINT: "1"
       SECRET_KEY: ${SECRET_KEY:-demo-only-secret-not-for-production}
       PUBLIC_URL: http://127.0.0.1:7860
       LLM_PROVIDER: ${LLM_PROVIDER:-offline}
@@ -48,32 +46,36 @@ services:
   setup:
     image: threatlens-demo
     depends_on: [threatlens]
-    user: "0"  # writes the key into the shared volume, then hands the file to the agent's user
+    user: "0"  # writes the key (and the agent's state folder) into shared volumes, then hands them to the agent's user
     environment:
       THREATLENS_URL: http://threatlens:7860
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-demo-admin-password}
-    volumes: [./setup.py:/demo/setup.py:ro, keys:/keys]
+      STATE_DIR: /state
+    volumes: [./setup.py:/demo/setup.py:ro, keys:/keys, agentstate:/state]
     command: ["python", "/demo/setup.py"]
     restart: "no"
 
   agent:
     image: threatlens-demo  # any Python 3.9+ works; the agent itself is one standard-library file
-    depends_on: [site, setup]
-    volumes: [../agent:/agent:ro, logs:/logs:ro, keys:/keys:ro]
-    # The same agent and flags as on a real server; --allow-http because ThreatLens is reached as
-    # http://threatlens inside this private network.
+    depends_on:
+      site: {condition: service_started}
+      setup: {condition: service_completed_successfully}  # a failed setup stops here, with its message
+    volumes: [../agent:/agent:ro, logs:/logs:ro, keys:/keys:ro, agentstate:/state]
+    # The same agent as on a real server; --allow-http because ThreatLens is reached as http://threatlens inside
+    # this private network. --from-start sends what the shop logged before the agent was up (on the first start
+    # only: after that it resumes from the position saved in /state).
     command:
       - sh
       - -c
       - >-
-        until [ -s /keys/site.key ]; do sleep 1; done;
         until [ -e /logs/access.log ]; do sleep 1; done;
         THREATLENS_KEY="$$(cat /keys/site.key)" exec python /agent/threatlens_agent.py
-        --url http://threatlens:7860 --allow-http --file /logs/access.log --state /tmp/agent-state.json
+        --url http://threatlens:7860 --allow-http --file /logs/access.log --from-start --state /state/agent.json
     restart: unless-stopped
 
 volumes:
   pgdata:
   logs:
   keys:
+  agentstate:

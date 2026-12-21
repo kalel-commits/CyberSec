@@ -370,7 +370,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 347 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
+pytest -q                          # 348 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16

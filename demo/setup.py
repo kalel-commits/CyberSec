@@ -65,9 +65,26 @@ def learn_baseline(site_id: str) -> None:
     print("Learned the shop's normal traffic from the sample week")
 
 
+def prepare_state_dir() -> None:
+    """The agent saves its place in the log here; it runs unprivileged, so the folder must be its own."""
+    state = os.environ.get("STATE_DIR")
+    if state and hasattr(os, "geteuid") and os.geteuid() == 0:
+        os.makedirs(state, exist_ok=True)
+        os.chown(state, AGENT_UID, AGENT_UID)
+
+
 def main() -> None:
+    prepare_state_dir()
     wait_for_threatlens()
-    call("POST", "/api/auth/login", {"username": os.environ["ADMIN_USERNAME"], "password": os.environ["ADMIN_PASSWORD"]})
+    try:
+        call("POST", "/api/auth/login",
+             {"username": os.environ["ADMIN_USERNAME"], "password": os.environ["ADMIN_PASSWORD"]})
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 429):
+            sys.exit("The admin login was refused. The admin account is created on the first start only, so a "
+                     "password changed in demo/.env later doesn't apply to it. Start fresh with "
+                     "`docker compose down -v`, or put the original password back.")
+        raise
     site = next((s for s in call("GET", "/api/sites") if s["name"] == SITE_NAME), None)
     have_key = os.path.exists(KEY_FILE) and os.path.getsize(KEY_FILE) > 0
     if site is None:
