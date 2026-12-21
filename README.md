@@ -305,7 +305,7 @@ source IP, count and a short evidence excerpt, plus a link that opens the alert.
   created and when their severity goes up. Baseline and error-burst alerts never notify (they wait under Needs
   review), and neither do uploads or the demo site.
 - **No floods.** At most 10 messages per site every 10 minutes, then one summary ("12 more alerts"). Failed
-  deliveries are retried 3 times; the alert shows "Notification: sent / failed / held back".
+  deliveries are tried up to 3 times (not when the service says the webhook is gone); the alert shows "Notification: sent / failed / held back".
 - **Secrets.** Webhook URLs are stored encrypted with a key derived from `SECRET_KEY` (required to save channels)
   and only ever shown masked. Only real Discord and Slack webhook addresses are accepted, so the server can't be
   pointed at other hosts. Message text is escaped so a log line can't ping `@everyone` or inject links.
