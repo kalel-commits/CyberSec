@@ -457,7 +457,7 @@ def health():
 def status(user: User = Depends(require_role("admin"))):
     """For the admin: is every agent sending, are notifications going out, is the database filling up."""
     maintenance, sites, accounts = state["maintenance"], state["sites"], state["accounts"]
-    silent = {s.id for s in maintenance.silent_sites()}
+    silent = {s.id for s in maintenance.silent_sites(alerting=False)}
     owners = {u.id: u.username for u in accounts.list()}
     site_rows = [{
         "id": s.id, "name": s.name, "owner": owners.get(s.owner_id or ""), "is_demo": s.is_demo,

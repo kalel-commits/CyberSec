@@ -48,6 +48,9 @@ class Maintenance:
     def __init__(self, db: Database, store: AlertStore, sites: Sites, settings, clock=time.time):
         self.db, self.store, self.sites, self.settings, self.clock = db, store, sites, settings, clock
         self.last_cleanup: dict | None = None
+        # After a restart every agent looks silent (ThreatLens was the one away) and needs up to a minute or two
+        # of backoff to reconnect: silence is counted from start-up at the earliest.
+        self.started_at = clock()
         self._lines: dict[str, deque] = {}  # site id -> (monotonic time, lines) of the last minute's batches
         self._lines_lock = threading.Lock()
         self._stop = threading.Event()
@@ -75,13 +78,18 @@ class Maintenance:
         dismissed_days = min(s.retain_dismissed_days, DISMISSED_DAYS_WHEN_FULL) if warning else s.retain_dismissed_days
         self._backfill(now)
         deleted = {}
+        # The public demo is seeded once and must not empty itself: its sites are exempt.
+        not_demo = "AND site_id NOT IN (SELECT id FROM sites WHERE is_demo = 1)"
         with self.db.transaction() as tx:
             deleted["dismissed"] = tx.execute(
-                "DELETE FROM alerts WHERE status = 'false_positive' AND updated_at < ?", (now - dismissed_days * DAY,))
+                f"DELETE FROM alerts WHERE status = 'false_positive' AND updated_at < ? {not_demo}",
+                (now - dismissed_days * DAY,))
             deleted["alerts"] = tx.execute(
-                "DELETE FROM alerts WHERE updated_at < ?", (now - s.retain_alerts_days * DAY,))
+                f"DELETE FROM alerts WHERE updated_at < ? {not_demo}", (now - s.retain_alerts_days * DAY,))
+            # NOT EXISTS, not NOT IN: Postgres plans NOT IN over a large table as a nested scan (quadratic).
             deleted["notifications"] = tx.execute(
-                "DELETE FROM notifications WHERE alert_id IS NULL OR alert_id NOT IN (SELECT id FROM alerts)")
+                "DELETE FROM notifications WHERE alert_id IS NULL OR NOT EXISTS "
+                "(SELECT 1 FROM alerts WHERE alerts.id = notifications.alert_id)")
             # Every site's window, including sites whose agent stopped (their own ingest would never prune it).
             deleted["correlation"] = tx.execute(
                 "DELETE FROM correlation_window WHERE received_at < ?", (now - CORRELATION_KEEP_S,))
@@ -98,15 +106,20 @@ class Maintenance:
 
     # ---- silent agents --------------------------------------------------------------------------------
 
-    def silent_sites(self) -> list:
-        """Sites with an agent key that sent something in the last day and nothing for 10 minutes."""
+    def silent_sites(self, alerting: bool = True) -> list:
+        """Sites with an agent key that have sent nothing for 10 minutes. For alerting, only those that sent
+        something in the last day, with silence counted from start-up at the earliest; for the status page,
+        every such site, however long ago."""
         now = self.clock()
         found = []
         for site in self.sites.all():
             last = _epoch(site.last_seen_at)
             if site.is_demo or site.key_prefix is None or last is None:
                 continue
-            if SILENT_AFTER_S <= now - last <= SILENT_RECENT_S:
+            if not alerting:
+                if now - last >= SILENT_AFTER_S:
+                    found.append(site)
+            elif now - max(last, self.started_at) >= SILENT_AFTER_S and now - last <= SILENT_RECENT_S:
                 found.append(site)
         return found
 

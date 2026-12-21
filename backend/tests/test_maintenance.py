@@ -46,9 +46,10 @@ def world(db):
     owner = Accounts(db).create_user("alice", "alice-password-1", "owner")
     sites = Sites(db)
     site = sites.create(owner.id, "Shop")[0]
-    clock = [NOW]
+    clock = [NOW - DAY]  # running for a day already: past the start-up grace for silent agents
     store = AlertStore(db, clock=lambda: clock[0])
     m = Maintenance(db, store, sites, settings(), clock=lambda: clock[0])
+    clock[0] = NOW
     return SimpleNamespace(db=db, owner=owner, sites=sites, site=site, store=store, clock=clock, m=m)
 
 
@@ -225,6 +226,7 @@ def test_agent_ingest_resolves_silent_alert(tmp_path, monkeypatch):
         site, key = api.state["sites"].create(owner.id, "Shop")
         stamp = datetime.fromtimestamp(time.time() - 11 * 60, timezone.utc).isoformat(timespec="seconds")
         api.state["db"].execute("UPDATE sites SET last_seen_at = ? WHERE id = ?", (stamp, site.id))
+        api.state["maintenance"].started_at -= 3600  # as if running for an hour
         assert api.state["maintenance"].check_silent() == 1
         r = client.post("/api/v1/ingest", json={"lines": [], "agent": "test/1"},
                         headers={"Authorization": f"Bearer {key}"})
@@ -320,3 +322,38 @@ def test_json_logs():
     first, second = json.loads(lines[0]), json.loads(lines[1])
     assert first["level"] == "INFO" and first["logger"] == "threatlens.test_json" and first["message"] == "hello world"
     assert "time" in first and "ValueError: boom" in second["exc"]
+
+
+# ---- review fixes ---------------------------------------------------------------------------------
+
+def test_no_silent_alerts_right_after_a_restart(db):
+    owner = Accounts(db).create_user("alice", "alice-password-1", "owner")
+    sites = Sites(db)
+    site = sites.create(owner.id, "Shop")[0]
+    clock = [NOW]
+    stamp = datetime.fromtimestamp(NOW - 15 * 60, timezone.utc).isoformat(timespec="seconds")
+    db.execute("UPDATE sites SET last_seen_at = ? WHERE id = ?", (stamp, site.id))
+    m = Maintenance(db, AlertStore(db), sites, settings(), clock=lambda: clock[0])  # ThreatLens was down 15 min
+    assert m.check_silent() == 0  # the agents haven't had time to reconnect: the silence was ours
+    clock[0] += 11 * 60
+    assert m.check_silent() == 1  # still nothing 11 minutes after we came back: now it's the agent
+
+
+def test_demo_site_is_kept(world):
+    w = world
+    demo = w.sites.create(w.owner.id, "Demo", is_demo=True)[0]
+    w.store.upsert_many([make_alert("d1")], demo.id)
+    w.db.execute("UPDATE alerts SET updated_at = ? WHERE site_id = ?", (int(NOW - 200 * DAY), demo.id))
+    w.m.cleanup()
+    assert len(w.store.list([demo.id])) == 1  # seeded once; retention would empty the public demo for good
+
+
+def test_status_flags_long_silence(app):
+    api, client = app
+    owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    site, _ = api.state["sites"].create(owner.id, "Gone shop")
+    stamp = datetime.fromtimestamp(time.time() - 3 * DAY, timezone.utc).isoformat(timespec="seconds")
+    api.state["db"].execute("UPDATE sites SET last_seen_at = ? WHERE id = ?", (stamp, site.id))
+    login(client, "admin", "admin-password-123")
+    (row,) = [s for s in client.get("/api/status").json()["sites"] if s["name"] == "Gone shop"]
+    assert row["silent"] is True
