@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 Severity = Literal["low", "medium", "high", "critical"]
 SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+# Rules right only about half the time in the real-world test: their alerts wait for an analyst and never notify.
+REVIEW_RULES = frozenset({"ML-BASELINE", "WEB-ERROR-BURST"})
 
 
 class GuardFinding(BaseModel):
@@ -58,3 +61,9 @@ class Alert(BaseModel):
     site_id: str | None = None  # set by the store; the site this alert was detected on
     sources: list[str] = Field(default_factory=list)  # detection ids merged into this alert (newest 50)
     triage: Triage | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def needs_review(self) -> bool:
+        """In the "Needs review" queue: a noisy rule's alert no analyst has confirmed or dismissed yet."""
+        return self.rule_id in REVIEW_RULES and self.status in ("new", "triaged")

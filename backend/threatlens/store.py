@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from .db import Database
 from .detect.baseline import Baseline
@@ -39,6 +40,13 @@ def _in(ids: list[str]) -> str:
 class AlertStore:
     def __init__(self, db: Database):
         self.db = db
+        # Called with ("alert.created" | "alert.updated", alert) after each change is committed.
+        self.on_change: Callable[[str, Alert], None] | None = None
+
+    def _notify(self, changes: list[tuple[str, Alert]]) -> None:
+        if self.on_change is not None:
+            for kind, alert in changes:
+                self.on_change(kind, alert)
 
     def upsert_many(self, alerts: list[Alert], site_id: str) -> int:
         """Insert new alerts for a site; an alert already stored keeps its analyst state."""
@@ -55,6 +63,7 @@ class AlertStore:
         """Store detections, merging each into the site's open alert for the same attack. Returns
         (created, updated). A detection already merged (the same log uploaded again) changes nothing."""
         created = updated = 0
+        changes: list[tuple[str, Alert]] = []
         with self.db.transaction() as tx:
             for a in alerts:
                 merge_ip = "*" if a.rule_id in CAMPAIGN_RULES else a.src_ip
@@ -72,17 +81,23 @@ class AlertStore:
                         tx.execute("UPDATE alerts SET data = ?, first_seen_epoch = ?, last_seen_epoch = ? WHERE id = ?",
                                    (merged.model_dump_json(), min(row[2], first), max(row[3], last), row[0]))
                         updated += 1
+                        changes.append(("alert.updated", merged))
                         continue
                 new = a.model_copy(update={"id": scoped_alert_id(site_id, a.id), "site_id": site_id, "sources": [a.id]})
-                created += tx.execute(
+                inserted = tx.execute(
                     "INSERT INTO alerts (id, site_id, data, rule_id, merge_ip, first_seen_epoch, last_seen_epoch) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
                     (new.id, site_id, new.model_dump_json(), a.rule_id, merge_ip, first, last))
+                created += inserted
+                if inserted:
+                    changes.append(("alert.created", new))
+        self._notify(changes)
         return created, updated
 
     def save(self, alert: Alert) -> None:
         """Update a stored alert (triage, analyst decision). Its site never changes."""
         self.db.execute("UPDATE alerts SET data = ? WHERE id = ?", (alert.model_dump_json(), alert.id))
+        self._notify([("alert.updated", alert)])
 
     def get(self, alert_id: str, site_ids: list[str]) -> Alert | None:
         """The alert, only if it belongs to one of these sites."""

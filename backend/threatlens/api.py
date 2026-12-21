@@ -13,7 +13,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,7 @@ from .auth import Access, Accounts, Site, Sites, User
 from .config import BACKEND_DIR, REPO_DIR, settings
 from .db import Database, database_url, migrate
 from .detect.baseline import Baseline
+from .events import EventBus, TooManyStreams, event_stream
 from .live import Pipeline
 from .llm.providers import LLMError, get_provider
 from .models import Alert
@@ -88,6 +89,8 @@ async def lifespan(_: FastAPI):
     migrate(db)
     state["db"] = db
     state["store"] = AlertStore(db)
+    state["bus"] = bus = EventBus()
+    state["store"].on_change = lambda kind, alert: bus.publish(alert.site_id or "", kind, alert.model_dump(mode="json"))
     state["baselines"] = BaselineStore(db)
     state["accounts"] = Accounts(db)
     state["sites"] = Sites(db)
@@ -102,6 +105,7 @@ async def lifespan(_: FastAPI):
     except (LLMError, ImportError) as exc:  # e.g. LLM_PROVIDER=grok without XAI_API_KEY
         state["provider"], state["provider_error"] = None, str(exc)
     yield
+    state["bus"].close()
     db.close()
 
 
@@ -385,6 +389,31 @@ async def _read_upload(file: UploadFile) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+@app.get("/api/stream")
+async def stream(request: Request, site_id: str | None = None, acc: Access = Depends(get_access)):
+    """Server-Sent Events: alert.created, alert.updated and site.seen for the sites this user may see."""
+    if site_id:
+        await run_in_threadpool(acc.site, site_id)  # 404 when not visible
+        ids: set[str] | None = {site_id}
+    elif acc.user.role == "admin":
+        ids = None  # every site, including ones created after subscribing
+    else:
+        ids = set(await run_in_threadpool(acc.visible_ids))
+    try:
+        sub = state["bus"].subscribe(ids, acc.user.id)
+    except TooManyStreams:
+        raise HTTPException(429, "Too many open live streams") from None
+    token = request.cookies.get(SESSION_COOKIE, "")
+
+    async def session_valid() -> bool:
+        user = await run_in_threadpool(state["accounts"].user_for_session, token)
+        return user is not None and user.id == acc.user.id
+
+    return StreamingResponse(event_stream(sub, session_valid, request.is_disconnected),
+                             media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @app.get("/api/health")
 def health():
     provider = state["provider"]
@@ -475,6 +504,10 @@ async def agent_ingest(request: Request):
     lines = [line[: settings.max_line_chars] for line in batch.lines]
     result = await run_in_threadpool(state["pipeline"].process, site, lines, "agent")
     await run_in_threadpool(state["sites"].record_contact, site.id, len(lines), batch.dropped, batch.agent)
+    seen = await run_in_threadpool(state["sites"].get, site.id)
+    state["bus"].publish(site.id, "site.seen", {
+        "site_id": seen.id, "last_seen_at": seen.last_seen_at, "lines_received": seen.lines_received,
+        "dropped_lines": seen.dropped_lines, "agent_version": seen.agent_version})
     return result
 
 
