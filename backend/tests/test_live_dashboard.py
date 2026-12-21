@@ -222,3 +222,91 @@ def test_ingest_and_decisions_publish(client, api):
         kind, data = await sub.get(1)
         assert kind == "alert.updated" and data["status"] == "confirmed"
     run(main())
+
+
+# ---- review fixes ---------------------------------------------------------------------------------
+
+def test_session_checked_under_steady_traffic():
+    """A busy site must not keep a signed-out user's stream alive: the check runs on a clock, not on idle."""
+    async def main():
+        bus = EventBus()
+        sub = bus.subscribe({"A"}, "u1")
+        valid = [True]
+
+        async def check():
+            return valid[0]
+
+        async def connected():
+            return False
+
+        async def consume():
+            async for _ in event_stream(sub, check, connected, ping_s=0.3):
+                pass
+        task = asyncio.create_task(consume())
+
+        async def traffic():
+            while not task.done():
+                bus.publish("A", "site.seen", {"site_id": "A"})
+                await asyncio.sleep(0.02)  # far more often than the 0.3 s ping
+        pump = asyncio.create_task(traffic())
+        await asyncio.sleep(0.1)
+        valid[0] = False
+        await asyncio.wait_for(task, 1.5)
+        pump.cancel()
+    run(main())
+
+
+def test_close_ends_open_streams_at_once():
+    async def main():
+        bus = EventBus()
+        sub = bus.subscribe(None, "u1")
+
+        async def check():
+            return True
+
+        async def connected():
+            return False
+
+        async def consume():
+            async for _ in event_stream(sub, check, connected, ping_s=30):
+                pass
+        task = asyncio.create_task(consume())
+        await asyncio.sleep(0.05)
+        threading.Thread(target=bus.close).start()
+        await asyncio.wait_for(task, 1)
+    run(main())
+
+
+def test_dropped_subscriber_releases_its_queue(monkeypatch):
+    import threatlens.events as events
+    monkeypatch.setattr(events, "QUEUE_MAX", 5)
+
+    async def main():
+        bus = EventBus()
+        sub = bus.subscribe({"A"}, "u1")
+        for i in range(10):
+            bus.publish("A", "alert.updated", {"i": i})
+        await asyncio.sleep(0.05)
+        assert sub.closed and sub.queue.qsize() == 0
+    run(main())
+
+
+def test_demo_streams_are_limited_per_visitor_not_per_account(client, api, monkeypatch):
+    api.state["accounts"].create_user("demo", "demo", "demo")
+    monkeypatch.setattr(api, "client_ip", lambda request, trust_proxy=None: request.headers.get("x-test-ip", "198.51.100.1"))
+    client.post("/api/auth/login", json={"username": "demo", "password": "demo"})
+
+    async def fill():
+        for _ in range(5):
+            api.state["bus"].subscribe(set(), "demo-ip:198.51.100.1")
+    run(fill())
+    assert client.get("/api/stream", headers={"X-Test-IP": "198.51.100.1"}).status_code == 429
+    assert api.stream_limit_key(api.state["accounts"].by_username("demo"), "198.51.100.2") == "demo-ip:198.51.100.2"
+    owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    assert api.stream_limit_key(owner, "198.51.100.2") == owner.id
+
+
+def test_dockerfile_shuts_down_with_open_streams():
+    from pathlib import Path
+    dockerfile = (Path(__file__).resolve().parents[2] / "Dockerfile").read_text(encoding="utf-8")
+    assert "--timeout-graceful-shutdown" in dockerfile

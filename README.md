@@ -222,7 +222,7 @@ Requirements: Python 3.11+, Node 20+, and optionally [Ollama](https://ollama.com
 cd backend
 python -m venv .venv && .venv/Scripts/activate      # Windows; use source .venv/bin/activate on Linux/macOS
 pip install -r requirements-dev.txt
-uvicorn threatlens.api:app --port 8000
+uvicorn threatlens.api:app --port 8000 --timeout-graceful-shutdown 5
 
 # frontend (second terminal)
 cd frontend

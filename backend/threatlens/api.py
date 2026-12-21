@@ -389,6 +389,12 @@ async def _read_upload(file: UploadFile) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def stream_limit_key(user: User, ip: str) -> str:
+    """What the per-user stream limit counts by. Every public demo visitor shares one account, so demo
+    streams are counted per visitor IP; otherwise one visitor's tabs could take live updates from everyone."""
+    return f"demo-ip:{ip}" if user.role == "demo" else user.id
+
+
 @app.get("/api/stream")
 async def stream(request: Request, site_id: str | None = None, acc: Access = Depends(get_access)):
     """Server-Sent Events: alert.created, alert.updated and site.seen for the sites this user may see."""
@@ -400,7 +406,7 @@ async def stream(request: Request, site_id: str | None = None, acc: Access = Dep
     else:
         ids = set(await run_in_threadpool(acc.visible_ids))
     try:
-        sub = state["bus"].subscribe(ids, acc.user.id)
+        sub = state["bus"].subscribe(ids, stream_limit_key(acc.user, client_ip(request)))
     except TooManyStreams:
         raise HTTPException(429, "Too many open live streams") from None
     token = request.cookies.get(SESSION_COOKIE, "")

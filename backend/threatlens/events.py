@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from typing import AsyncIterator, Awaitable, Callable
 
 QUEUE_MAX = 500
@@ -25,10 +26,11 @@ class TooManyStreams(Exception):
 
 class Subscription:
     def __init__(self, bus: "EventBus", site_ids: set[str] | None, user_id: str):
-        self.bus, self.site_ids, self.user_id = bus, site_ids, user_id
+        self.bus, self.site_ids, self.user_id = bus, site_ids, user_id  # user_id: the key the limits count by
         self.loop = asyncio.get_running_loop()
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_MAX)
         self.closed = False
+        self._woken = asyncio.Event()  # set when closed, so a waiting stream ends at once
 
     def wants(self, site_id: str) -> bool:
         return self.site_ids is None or site_id in self.site_ids
@@ -39,17 +41,27 @@ class Subscription:
         try:
             self.queue.put_nowait(item)
         except asyncio.QueueFull:
-            self.closed = True
+            self._close()
             self.unsubscribe()
+
+    def _close(self) -> None:  # on the subscriber's loop
+        self.closed = True
+        while not self.queue.empty():  # don't hold 500 events for a client that is gone
+            self.queue.get_nowait()
+        self._woken.set()
 
     async def get(self, timeout: float) -> tuple[str, dict] | None:
         """The next event, or None after `timeout` seconds (or once closed)."""
         if self.closed:
             return None
-        try:
-            return await asyncio.wait_for(self.queue.get(), timeout)
-        except asyncio.TimeoutError:
-            return None
+        getter = asyncio.ensure_future(self.queue.get())
+        woken = asyncio.ensure_future(self._woken.wait())
+        done, _ = await asyncio.wait({getter, woken}, timeout=max(0.0, timeout), return_when=asyncio.FIRST_COMPLETED)
+        woken.cancel()
+        if getter in done and not self.closed:
+            return getter.result()
+        getter.cancel()
+        return None
 
     def unsubscribe(self) -> None:
         self.bus._remove(self)
@@ -93,6 +105,10 @@ class EventBus:
             subs, self._subs = self._subs, []
         for sub in subs:
             sub.closed = True
+            try:
+                sub.loop.call_soon_threadsafe(sub._close)
+            except RuntimeError:
+                pass
 
 
 async def event_stream(sub: Subscription, session_valid: Callable[[], Awaitable[bool]],
@@ -101,18 +117,22 @@ async def event_stream(sub: Subscription, session_valid: Callable[[], Awaitable[
     the subscriber is dropped for falling behind."""
     try:
         yield "retry: 5000\n: connected\n\n"
+        next_check = time.monotonic() + ping_s
         while not sub.closed:
             if await is_disconnected():
                 break
-            item = await sub.get(ping_s)
-            if sub.closed:
-                break
-            if item is None:
+            # The session is re-checked on a clock, not only when idle: a busy site must not keep a
+            # signed-out or disabled user's stream alive.
+            if time.monotonic() >= next_check:
                 if not await session_valid():
                     break
+                next_check = time.monotonic() + ping_s
                 yield ": ping\n\n"
-                continue
-            event, data = item
-            yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
+            item = await sub.get(next_check - time.monotonic())
+            if sub.closed:
+                break
+            if item is not None:
+                event, data = item
+                yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
     finally:
         sub.unsubscribe()

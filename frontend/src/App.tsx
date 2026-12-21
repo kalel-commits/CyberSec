@@ -53,7 +53,7 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       const [list, siteList] = await Promise.all([api.alerts(target), api.sites()]);
       setAlerts(list);
       setSites(siteList);
-      setSelectedId((id) => (id && list.some((a) => a.id === id) ? id : list[0]?.id ?? null));
+      setSelectedId((id) => (id && list.some((a) => a.id === id) ? id : (list.find((a) => !a.needs_review) ?? list[0])?.id ?? null));
       api.baseline(target).then(setBaseline).catch(() => setBaseline(null));
     } catch (e) {
       fail(e);
@@ -62,6 +62,17 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  // While the stream is down: only alerts and sites, so a few open tabs stay well under the per-IP rate limit.
+  const pollAlerts = useCallback(async () => {
+    try {
+      const [list, siteList] = await Promise.all([api.alerts(target), api.sites()]);
+      setAlerts(list);
+      setSites(siteList);
+    } catch (e) {
+      if (e instanceof AuthError) onSignedOut();
+    }
+  }, [target, onSignedOut]);
+
   // Live updates: one stream per site filter and site list; poll every 15 s whenever it is down.
   const siteKey = sites.map((s) => s.id).sort().join(",");
   useEffect(() => {
@@ -69,7 +80,7 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
     let poll: number | undefined;
     const startPolling = () => {
       if (poll === undefined) poll = window.setInterval(() => {
-        refresh();
+        pollAlerts();
         if (es?.readyState === EventSource.CLOSED) connect(); // e.g. after the server woke up again
       }, POLL_MS);
     };
@@ -94,7 +105,7 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       es.addEventListener("site.seen", onSeen as EventListener);
       es.onopen = () => {
         setLive(true);
-        if (poll !== undefined) { window.clearInterval(poll); poll = undefined; refresh(); } // catch up on what was missed
+        if (poll !== undefined) { window.clearInterval(poll); poll = undefined; pollAlerts(); } // catch up on what was missed
       };
       es.onerror = () => { setLive(false); startPolling(); };
     }
@@ -120,7 +131,8 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const replace = (updated: Alert) => setAlerts((xs) => xs.map((a) => (a.id === updated.id ? updated : a)));
   const review = alerts.filter((a) => a.needs_review);
   const shown = view === "review" ? review : alerts.filter((a) => !a.needs_review);
-  const selected = shown.find((a) => a.id === selectedId) ?? null;
+  // The selected alert stays open even when a decision moves it to the other tab.
+  const selected = alerts.find((a) => a.id === selectedId) ?? null;
   const siteName = new Map(sites.map((s) => [s.id, s.name]));
   const tabs: [View, string][] = [
     ["alerts", "Alerts"],
