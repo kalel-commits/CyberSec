@@ -1,0 +1,68 @@
+"""The demo kit's attack script: every attack it sends is caught, and its shoppers raise nothing."""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from threatlens.auth import Accounts, Sites
+from threatlens.db import Database, migrate
+from threatlens.live import Pipeline
+from threatlens.store import AlertStore, BaselineStore
+
+ROOT = Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("demo_attack", ROOT / "demo" / "attack.py")
+attack = importlib.util.module_from_spec(_spec)
+sys.modules["demo_attack"] = attack  # dataclasses look their module up there
+_spec.loader.exec_module(attack)
+
+
+@pytest.fixture
+def shop(tmp_path):
+    db = Database(f"sqlite:///{tmp_path / 'demo.db'}")
+    migrate(db)
+    owner = Accounts(db).create_user("admin", "admin-password-123", "admin")
+    sites = Sites(db)
+    site = sites.create(owner.id, "Live demo shop")[0]
+    store = AlertStore(db)
+    pipeline = Pipeline(db, store, sites, BaselineStore(db))
+    pipeline.learn_text(site.id, (ROOT / "data" / "samples" / "normal_traffic.log").read_text(encoding="utf-8"))
+    yield pipeline, store, sites.get(site.id)
+    db.close()
+
+
+def replay(shop, plan) -> list:
+    """Send the plan through ThreatLens as the demo Nginx would log it, in agent-sized batches."""
+    pipeline, store, site = shop
+    start = datetime(2026, 12, 21, 10, 0, tzinfo=timezone.utc)
+    lines = [attack.as_log_line(req, start + timedelta(seconds=i / 3)) for i, req in enumerate(plan)]
+    for i in range(0, len(lines), 50):
+        pipeline.process(site, lines[i:i + 50], "agent", now=start.timestamp() + i / 3)
+    return store.list([site.id])
+
+
+def test_every_attack_is_detected(shop):
+    alerts = replay(shop, attack.build_plan(seed=1))
+    rules = {a.rule_id for a in alerts}
+    assert {"WEB-SQLI", "WEB-XSS", "WEB-TRAVERSAL", "WEB-CMDI", "WEB-SSRF", "WEB-SCANNER", "WEB-SENSITIVE-FILE",
+            "WEB-BRUTEFORCE", "ML-BASELINE"} <= rules
+    (brute,) = [a for a in alerts if a.rule_id == "WEB-BRUTEFORCE"]
+    assert brute.severity == "critical" and brute.title == "Brute force followed by successful login"
+    plan = attack.build_plan(seed=1)
+    (odd,) = [r.ip for r in plan if r.label == "anomaly"]
+    assert any(a.rule_id == "ML-BASELINE" and a.src_ip == odd for a in alerts)  # no signature: the baseline's catch
+    attackers = {r.ip for r in plan if r.label != "normal"}
+    assert {a.src_ip for a in alerts if a.rule_id != "WEB-SCANNER"} <= attackers  # no shopper blamed
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_normal_browsing_raises_nothing(shop, seed):
+    assert replay(shop, attack.build_plan(seed=seed, rounds=3, attacks=False)) == []
+
+
+def test_plan_is_reproducible():
+    assert attack.build_plan(seed=5) == attack.build_plan(seed=5)
+    assert attack.build_plan(seed=5) != attack.build_plan(seed=6)
