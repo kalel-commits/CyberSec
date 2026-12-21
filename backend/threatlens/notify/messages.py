@@ -6,7 +6,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from ..models import Alert
+from ..models import SILENT_RULE, Alert
 
 EVIDENCE_CHARS = 120
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -21,6 +21,8 @@ def _evidence(alert: Alert) -> str:
 
 
 def _facts(alert: Alert) -> str:
+    if alert.rule_id == SILENT_RULE:
+        return f"{_flat(alert.owasp, 80)} · last contact {_flat(alert.last_seen or 'unknown', 40)}"
     requests = f"{alert.count} request{'s' if alert.count != 1 else ''}"
     return f"{_flat(alert.owasp, 80)} · from {_source(alert.src_ip)} · {requests}"
 

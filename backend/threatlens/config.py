@@ -65,6 +65,11 @@ class Settings:
     # Unset: a SQLite file in data_dir. Production: a Postgres URL (never printed; see db.redact_url).
     database_url: str = field(repr=False, default_factory=lambda: os.getenv("DATABASE_URL", ""))
     db_pool_max: int = field(default_factory=lambda: int(os.getenv("DB_POOL_MAX", "4")))
+    # Retention: alerts are deleted this many days after their last change; dismissed ones sooner. Above 80% of
+    # DB_QUOTA_MB (Neon's free plan: 512) dismissed alerts are kept 7 days.
+    retain_alerts_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_ALERTS_DAYS", "90")))
+    retain_dismissed_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_DISMISSED_DAYS", "30")))
+    db_quota_mb: float = field(default_factory=lambda: float(os.getenv("DB_QUOTA_MB", "512")))
 
     # Accounts. The admin is created on first start (its password is never overwritten afterwards); the demo
     # account's password is public by design and reset to this value on every start.

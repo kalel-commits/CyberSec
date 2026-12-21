@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -38,8 +39,8 @@ def _in(ids: list[str]) -> str:
 
 
 class AlertStore:
-    def __init__(self, db: Database):
-        self.db = db
+    def __init__(self, db: Database, clock: Callable[[], float] = time.time):
+        self.db, self.clock = db, clock
         # Called with ("alert.created" | "alert.updated", alert, live) after each change is committed; `live`
         # is true only for detections from the agent (not uploads, not analyst actions).
         self.on_change: Callable[[str, Alert, bool], None] | None = None
@@ -56,8 +57,9 @@ class AlertStore:
             for a in alerts:
                 a = a.model_copy(update={"id": scoped_alert_id(site_id, a.id), "site_id": site_id})
                 added += tx.execute(
-                    "INSERT INTO alerts (id, site_id, data) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
-                    (a.id, site_id, a.model_dump_json()))
+                    "INSERT INTO alerts (id, site_id, data, status, updated_at) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT (id) DO NOTHING",
+                    (a.id, site_id, a.model_dump_json(), a.status, int(self.clock())))
         return added
 
     def upsert_merged(self, alerts: list[Alert], site_id: str, now: float, live: bool = False) -> tuple[int, int]:
@@ -79,16 +81,19 @@ class AlertStore:
                         continue
                     if row[2] - MERGE_WINDOW_S <= first <= row[3] + MERGE_WINDOW_S:
                         merged = merge_alert(old, a)
-                        tx.execute("UPDATE alerts SET data = ?, first_seen_epoch = ?, last_seen_epoch = ? WHERE id = ?",
-                                   (merged.model_dump_json(), min(row[2], first), max(row[3], last), row[0]))
+                        tx.execute("UPDATE alerts SET data = ?, first_seen_epoch = ?, last_seen_epoch = ?, status = ?, "
+                                   "updated_at = ? WHERE id = ?",
+                                   (merged.model_dump_json(), min(row[2], first), max(row[3], last), merged.status,
+                                    int(self.clock()), row[0]))
                         updated += 1
                         changes.append(("alert.updated", merged))
                         continue
                 new = a.model_copy(update={"id": scoped_alert_id(site_id, a.id), "site_id": site_id, "sources": [a.id]})
                 inserted = tx.execute(
-                    "INSERT INTO alerts (id, site_id, data, rule_id, merge_ip, first_seen_epoch, last_seen_epoch) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
-                    (new.id, site_id, new.model_dump_json(), a.rule_id, merge_ip, first, last))
+                    "INSERT INTO alerts (id, site_id, data, rule_id, merge_ip, first_seen_epoch, last_seen_epoch, "
+                    "status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                    (new.id, site_id, new.model_dump_json(), a.rule_id, merge_ip, first, last, new.status,
+                     int(self.clock())))
                 created += inserted
                 if inserted:
                     changes.append(("alert.created", new))
@@ -97,8 +102,26 @@ class AlertStore:
 
     def save(self, alert: Alert) -> None:
         """Update a stored alert (triage, analyst decision). Its site never changes."""
-        self.db.execute("UPDATE alerts SET data = ? WHERE id = ?", (alert.model_dump_json(), alert.id))
+        self.db.execute("UPDATE alerts SET data = ?, status = ?, updated_at = ? WHERE id = ?",
+                        (alert.model_dump_json(), alert.status, int(self.clock()), alert.id))
         self._notify([("alert.updated", alert)])
+
+    def raise_alert(self, alert: Alert) -> bool:
+        """Store an alert ThreatLens raised itself (not from a log line) if its id is new, and publish it as a
+        live detection so it notifies. Returns True if it was new."""
+        inserted = self.db.execute(
+            "INSERT INTO alerts (id, site_id, data, rule_id, status, updated_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (id) DO NOTHING",
+            (alert.id, alert.site_id, alert.model_dump_json(), alert.rule_id, alert.status, int(self.clock())))
+        if inserted:
+            self._notify([("alert.created", alert)], live=True)
+        return bool(inserted)
+
+    def open_by_rule(self, site_id: str, rule_id: str) -> list[Alert]:
+        """The site's alerts from one rule that no analyst has closed."""
+        rows = self.db.fetchall("SELECT site_id, data FROM alerts WHERE site_id = ? AND rule_id = ? "
+                                "AND status IN ('new', 'triaged')", (site_id, rule_id))
+        return [_alert(r) for r in rows]
 
     def get(self, alert_id: str, site_ids: list[str]) -> Alert | None:
         """The alert, only if it belongs to one of these sites."""
@@ -120,7 +143,9 @@ class AlertStore:
         return sorted(alerts, key=lambda a: (-SEVERITY_RANK[a.severity], a.first_seen or ""))
 
     def clear(self, site_id: str) -> None:
-        self.db.execute("DELETE FROM alerts WHERE site_id = ?", (site_id,))
+        with self.db.transaction() as tx:
+            tx.execute("DELETE FROM alerts WHERE site_id = ?", (site_id,))
+            tx.execute("DELETE FROM notifications WHERE site_id = ?", (site_id,))
 
     def reset_statuses(self, site_id: str) -> None:
         """Analyst decisions back to 'new' (AI triage kept): used to undo public-demo visitors' changes."""

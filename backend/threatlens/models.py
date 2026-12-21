@@ -10,6 +10,8 @@ SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 # Rules right only about half the time in the real-world test: their alerts wait for an analyst and never notify.
 REVIEW_RULES = frozenset({"ML-BASELINE", "WEB-ERROR-BURST"})
+# Raised by ThreatLens itself when a site's agent stops sending; "resolved" when it sends again.
+SILENT_RULE = "AGENT-SILENT"
 
 
 class GuardFinding(BaseModel):
@@ -57,7 +59,7 @@ class Alert(BaseModel):
     statuses: list[int]
     guard_findings: list[GuardFinding] = Field(default_factory=list)
     details: list[str] = Field(default_factory=list)  # e.g. why the baseline flagged it
-    status: Literal["new", "triaged", "confirmed", "false_positive"] = "new"
+    status: Literal["new", "triaged", "confirmed", "false_positive", "resolved"] = "new"
     site_id: str | None = None  # set by the store; the site this alert was detected on
     sources: list[str] = Field(default_factory=list)  # detection ids merged into this alert (newest 50)
     triage: Triage | None = None

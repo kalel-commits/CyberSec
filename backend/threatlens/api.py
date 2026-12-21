@@ -24,6 +24,7 @@ from .detect.baseline import Baseline
 from .events import EventBus, TooManyStreams, event_stream
 from .live import Pipeline
 from .notify.channels import Channels
+from .maintenance import Maintenance
 from .notify import messages as notify_messages
 from .notify.notifier import Notifier, safe_error
 from .llm.providers import LLMError, get_provider
@@ -109,6 +110,8 @@ async def lifespan(_: FastAPI):
         state["sites"].set_baseline_state(DEFAULT_SITE, "active", None)  # it was in use before the upgrade
     bootstrap(db)
     state["notifier"].start()
+    state["maintenance"] = Maintenance(db, state["store"], state["sites"], settings)
+    state["maintenance"].start()  # cleanup now and hourly, silent-agent check every minute
     state["provider_error"] = None
     try:
         state["provider"] = get_provider()
@@ -116,6 +119,7 @@ async def lifespan(_: FastAPI):
         state["provider"], state["provider_error"] = None, str(exc)
     yield
     state["bus"].close()
+    state["maintenance"].stop()
     state["notifier"].stop()
     db.close()
 
@@ -521,6 +525,7 @@ async def agent_ingest(request: Request):
     lines = [line[: settings.max_line_chars] for line in batch.lines]
     result = await run_in_threadpool(state["pipeline"].process, site, lines, "agent")
     await run_in_threadpool(state["sites"].record_contact, site.id, len(lines), batch.dropped, batch.agent)
+    await run_in_threadpool(state["maintenance"].agent_back, site.id)
     seen = await run_in_threadpool(state["sites"].get, site.id)
     state["bus"].publish(site.id, "site.seen", {
         "site_id": seen.id, "last_seen_at": seen.last_seen_at, "lines_received": seen.lines_received,

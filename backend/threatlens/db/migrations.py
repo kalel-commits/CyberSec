@@ -56,6 +56,14 @@ MIGRATIONS: list[Migration] = [
         "severity TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL)",
         "CREATE INDEX notifications_alert ON notifications (alert_id)",
     ]),
+    (6, "retention", [
+        # When ThreatLens last stored or changed the alert (wall clock, not log time) and its analyst status, so
+        # the cleanup can delete by age without parsing JSON. Older rows are filled in by the first cleanup.
+        "ALTER TABLE alerts ADD COLUMN updated_at BIGINT",
+        "ALTER TABLE alerts ADD COLUMN status TEXT",
+        "CREATE INDEX alerts_retention ON alerts (status, updated_at)",
+        "CREATE INDEX notifications_site ON notifications (site_id)",
+    ]),
 ]
 
 # Any fixed number; Postgres serialises everyone who asks for the same advisory lock.

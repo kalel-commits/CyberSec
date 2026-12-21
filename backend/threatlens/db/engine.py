@@ -151,6 +151,16 @@ class Database:
         except Exception:
             return False
 
+    def size_bytes(self) -> int | None:
+        """How much space the database uses, or None if it can't tell."""
+        try:
+            if self.dialect == "sqlite":
+                pages = self.fetchone("PRAGMA page_count")[0]
+                return int(pages) * int(self.fetchone("PRAGMA page_size")[0])
+            return int(self.fetchone("SELECT pg_database_size(current_database())")[0])
+        except Exception:
+            return None
+
     def close(self) -> None:
         if self._pool is not None:
             self._pool.close()
