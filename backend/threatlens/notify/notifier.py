@@ -36,14 +36,18 @@ RATE_WINDOW_S = 600
 RATE_MAX = 10
 ATTEMPTS = 3
 TIMEOUT_S = 10
+MAX_RETRY_WAIT_S = 10   # a longer Retry-After would hold the one worker every owner shares: give up instead
+OFFERED_MAX = 20_000    # alert ids remembered by `offer`; forgetting only costs one database check
+WARN_EVERY_S = 60
 
 
 class DeliveryError(Exception):
     """A failed delivery, described without the target (str() is safe to log and show)."""
 
-    def __init__(self, message: str, retry_after: float | None = None):
+    def __init__(self, message: str, retry_after: float | None = None, permanent: bool = False):
         super().__init__(message)
         self.retry_after = retry_after
+        self.permanent = permanent  # retrying can't help (a deleted webhook): don't, it only angers the service
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -76,7 +80,7 @@ def send(kind: str, target: str, payload, settings) -> None:
                     retry_after = float(exc.headers.get("Retry-After", ""))
                 except ValueError:
                     retry_after = None
-        raise DeliveryError(f"HTTP {exc.code}", retry_after) from None
+        raise DeliveryError(f"HTTP {exc.code}", retry_after, permanent=400 <= exc.code < 500 and exc.code != 429) from None
     except (urllib.error.URLError, OSError, ValueError):
         raise DeliveryError("network error (the service could not be reached)") from None
 
@@ -118,6 +122,9 @@ class Notifier:
         self._windows: dict[str, dict] = {}  # site id -> {"start", "count", "suppressed"}
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._offered: dict[str, int] = {}  # alert id -> highest severity rank queued
+        self._offer_lock = threading.Lock()
+        self._last_full_warning = float("-inf")
 
     # ---- policy ---------------------------------------------------------------------------------------
 
@@ -134,10 +141,26 @@ class Notifier:
         """From the ingest path: cheap, never blocks."""
         if not self.should_notify(alert, live):
             return
-        try:
-            self.queue.put_nowait(alert)
-        except queue.Full:
-            log.warning("Notification queue full; an alert for site %s was not sent", alert.site_id)
+        rank = SEVERITY_RANK[alert.severity]
+        with self._offer_lock:
+            if self._offered.get(alert.id, -1) >= rank:
+                return  # an update of an alert already queued at this severity: nothing new to say
+            try:
+                self.queue.put_nowait(alert)
+            except queue.Full:
+                full = True
+            else:
+                full = False
+                if len(self._offered) >= OFFERED_MAX:
+                    self._offered.clear()
+                self._offered[alert.id] = rank
+            now = time.monotonic()
+            warn = full and now - self._last_full_warning >= WARN_EVERY_S
+            if warn:
+                self._last_full_warning = now
+        if full:
+            if warn:
+                log.warning("Notification queue full; alerts are not being sent (more may follow)")
             self._record(alert, None, "dropped")
 
     # ---- bookkeeping ----------------------------------------------------------------------------------
@@ -194,9 +217,10 @@ class Notifier:
                 return None
             except Exception as exc:  # noqa: BLE001 - any failure is retried, then recorded
                 error = safe_error(exc)
-                if attempt < ATTEMPTS - 1:
-                    wait = getattr(exc, "retry_after", None) or 2 ** attempt
-                    self.sleep(min(float(wait), 30.0))
+                wait = getattr(exc, "retry_after", None) or 2 ** attempt
+                if getattr(exc, "permanent", False) or wait > MAX_RETRY_WAIT_S or attempt == ATTEMPTS - 1:
+                    break
+                self.sleep(float(wait))
         return error
 
     def _handle(self, alert: Alert) -> None:

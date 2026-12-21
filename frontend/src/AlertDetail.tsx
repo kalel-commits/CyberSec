@@ -21,7 +21,13 @@ export default function AlertDetail({ alert, onChange }: { alert: Alert; onChang
   const [openDoc, setOpenDoc] = useState<KbDoc | null>(null);
   const t = alert.triage;
   const [notify, setNotify] = useState<string | null>(null);
-  useEffect(() => { api.alert(alert.id).then((a) => setNotify(a.notify)).catch(() => setNotify(null)); }, [alert.id, alert.severity]);
+  useEffect(() => {
+    // Forget the previous alert's status, and ignore an answer that arrives after another alert was opened.
+    let current = true;
+    setNotify(null);
+    api.alert(alert.id).then((a) => { if (current) setNotify(a.notify); }).catch(() => {});
+    return () => { current = false; };
+  }, [alert.id, alert.severity, alert.count]);
 
   const act = async (fn: () => Promise<Alert>) => {
     setBusy(true);

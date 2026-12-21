@@ -367,3 +367,72 @@ def test_alert_shows_notify_status(client, api, monkeypatch):
     [alert] = client.get(f"/api/alerts?site_id={site.id}").json()
     detail = client.get(f"/api/alerts/{alert['id']}").json()
     assert detail["notify"] == "sent" and f"https://tl.example/?alert={alert['id']}" in sent[0]["content"]
+
+
+# ---- review fixes ---------------------------------------------------------------------------------
+
+def test_updates_of_an_alert_are_not_requeued(world):
+    n, _ = notifier(world, Outbox())
+    for i in range(100):  # an ongoing attack: the same alert updated on every batch
+        n.offer(make_alert(site_id=world.site.id, count=i + 1), live=True)
+    assert n.queue.qsize() == 1
+    n.offer(make_alert(site_id=world.site.id, severity="critical"), live=True)  # escalation still goes
+    assert n.queue.qsize() == 2
+
+
+def test_permanent_errors_not_retried(world):
+    out = Outbox(fail={"discord": DeliveryError("HTTP 404", permanent=True)})
+    n, _ = notifier(world, out)
+    n.offer(make_alert(site_id=world.site.id), live=True)
+    n.run_once()
+    assert out.calls == 1 and n.status("a1") == "failed"
+
+
+def test_long_retry_after_does_not_hold_the_worker(world):
+    out = Outbox(fail={"discord": DeliveryError("HTTP 429", retry_after=60)})
+    slept = []
+    n = Notifier(world.db, world.sites, world.channels, Accounts(world.db), settings(), deliver=out,
+                 sleep=slept.append, clock=lambda: 1000.0)
+    n.offer(make_alert(site_id=world.site.id), live=True)
+    n.run_once()
+    assert out.calls == 1 and slept == []
+
+
+def test_send_marks_4xx_permanent_but_not_429():
+    server, _ = serve(404)
+    with pytest.raises(DeliveryError) as exc:
+        send("discord", f"http://127.0.0.1:{server.server_port}/api/webhooks/1/t", {"content": "x"}, settings())
+    assert exc.value.permanent
+    server.server_close()
+    server, _ = serve(429, b'{"retry_after": 1}', {"Content-Type": "application/json"})
+    with pytest.raises(DeliveryError) as exc:
+        send("discord", f"http://127.0.0.1:{server.server_port}/api/webhooks/1/t", {"content": "x"}, settings())
+    assert not exc.value.permanent
+    server.server_close()
+
+
+def test_queue_full_warns_once(world, monkeypatch, caplog):
+    import threatlens.notify.notifier as mod
+    monkeypatch.setattr(mod, "QUEUE_MAX", 1)
+    n, _ = notifier(world, Outbox())
+    caplog.set_level(logging.WARNING)
+    for i in range(20):
+        n.offer(make_alert(id=f"c{i}", site_id=world.site.id), live=True)
+    assert caplog.text.count("queue full") == 1
+
+
+def test_source_ip_that_is_not_an_ip_is_not_rendered():
+    alert = make_alert(src_ip="[Reset-password](https://evil.example/login)")
+    for text in (messages.discord(alert, "Shop", None)["content"], messages.slack(alert, "Shop", None)["text"],
+                 messages.email(alert, "Shop", None)[1]):
+        assert "evil.example" not in text and "not an IP address" in text
+    assert "from 2001:db8::1" in messages.discord(make_alert(src_ip="2001:db8::1"), "Shop", None)["content"]
+
+
+def test_test_endpoint_is_rate_limited(client, api, monkeypatch):
+    api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    login(client, "alice", "alice-password-1")
+    client.put("/api/notify/discord", json={"target": DISCORD})
+    monkeypatch.setattr(api.state["notifier"], "deliver", lambda kind, target, payload: None)
+    codes = [client.post("/api/notify/discord/test").status_code for _ in range(7)]
+    assert codes[:5] == [200] * 5 and codes[5] == 429

@@ -619,6 +619,8 @@ def delete_channel(kind: NotifyKind, user: User = Depends(require_role("owner", 
 @app.post("/api/notify/{kind}/test")
 def test_channel(kind: NotifyKind, user: User = Depends(require_role("owner", "admin"))):
     """Send one test message now (one attempt). The answer says only whether it worked, never the target."""
+    if _limited(user.id, "notify-test", 5):  # each test is a real message: don't let it become a mail cannon
+        raise HTTPException(429, "Too many test messages, try again in a minute.")
     target = state["channels"].targets(user.id).get(kind)
     if target is None:
         raise HTTPException(404, f"No {kind} channel set")

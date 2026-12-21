@@ -3,6 +3,7 @@ block it can't close; Discord mentions are disabled outright and Slack's control
 line saying "@everyone" or "<!channel>" pings nobody."""
 from __future__ import annotations
 
+import ipaddress
 import re
 
 from ..models import Alert
@@ -21,7 +22,16 @@ def _evidence(alert: Alert) -> str:
 
 def _facts(alert: Alert) -> str:
     requests = f"{alert.count} request{'s' if alert.count != 1 else ''}"
-    return f"{_flat(alert.owasp, 80)} · from {_flat(alert.src_ip, 64)} · {requests}"
+    return f"{_flat(alert.owasp, 80)} · from {_source(alert.src_ip)} · {requests}"
+
+
+def _source(ip: str) -> str:
+    """The log's client field is attacker-controlled when it comes from X-Forwarded-For: show it only if it is an
+    IP address, so "[Reset password](https://evil.example)" can't become a link outside the code block."""
+    try:
+        return str(ipaddress.ip_address(ip.strip()))
+    except ValueError:
+        return "(not an IP address)"
 
 
 def _slack_escape(text: str) -> str:
