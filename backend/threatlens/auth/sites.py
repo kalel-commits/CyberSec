@@ -110,6 +110,10 @@ class Sites:
             return None
         return self._site(self.db.fetchone(f"SELECT {self._COLUMNS} FROM sites WHERE key_hash = ?", (_key_hash(key),)))
 
+    def find_manual(self, owner_id: str) -> Site | None:
+        """The owner's manual-upload site, if it exists (never creates it)."""
+        return next((s for s in self.for_owner(owner_id) if s.name == MANUAL_SITE_NAME and not s.is_demo), None)
+
     def manual_site(self, owner_id: str) -> Site:
         """The owner's site for hand-uploaded logs, created on first use. It has no agent key."""
         for site in self.for_owner(owner_id):

@@ -62,7 +62,7 @@ export interface BaselineInfo {
 }
 
 export interface Health {
-  provider: { name: string; model: string; available?: boolean };
+  provider: { name: string; available?: boolean };
   knowledge_base: { documents: number; retrieval: string; integrity_problems: string[] };
   database?: { backend: string; ok: boolean };
 }

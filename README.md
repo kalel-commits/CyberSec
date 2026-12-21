@@ -366,11 +366,18 @@ direct connection string. Without it, the free instance's disk is wiped on every
 accounts, site keys and alerts with it. The free instance sleeps when idle; the first request after that takes
 up to a minute.
 
+## Security review
+
+A self-review of the live-monitoring parts (threat model, OWASP ASVS level 1, dependency and secret scans,
+proof-of-concept attacks): [`docs/security-review.md`](docs/security-review.md). No critical or high findings;
+the four medium ones are fixed, each with a test, and the accepted risks are listed. It is not a substitute for an
+independent penetration test.
+
 ## Tests and evaluation
 
 ```bash
 cd backend
-pytest -q                          # 348 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
+pytest -q                          # 364 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, security, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -412,7 +419,8 @@ data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" 
 
 ## Roadmap
 
-- A written security review (design in `docs/superpowers/specs/`)
+- MFA, self-service password change and a breached-password check (see the security review's accepted risks)
+- `pip-audit`, `npm audit` and `gitleaks` in CI
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage

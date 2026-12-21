@@ -18,6 +18,7 @@ from typing import AsyncIterator, Awaitable, Callable
 QUEUE_MAX = 500
 MAX_PER_USER = 5
 MAX_TOTAL = 200
+MAX_DEMO_TOTAL = 50   # of MAX_TOTAL, the most the public demo login's visitors can hold together
 
 
 class TooManyStreams(Exception):
@@ -76,6 +77,11 @@ class EventBus:
         """Called on the event loop. `site_ids` None means every site, including ones created later."""
         with self._lock:
             if len(self._subs) >= MAX_TOTAL or sum(s.user_id == user_id for s in self._subs) >= MAX_PER_USER:
+                raise TooManyStreams()
+            # The public demo login is anyone on the internet: its visitors share a smaller pool, so they can
+            # never take the live feed from customers.
+            if user_id.startswith("demo-ip:") and \
+                    sum(s.user_id.startswith("demo-ip:") for s in self._subs) >= MAX_DEMO_TOTAL:
                 raise TooManyStreams()
             sub = Subscription(self, set(site_ids) if site_ids is not None else None, user_id)
             self._subs.append(sub)

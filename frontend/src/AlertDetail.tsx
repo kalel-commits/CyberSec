@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Alert, type GuardFinding, type KbDoc } from "./api";
+const SEV_RANK: Record<string, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 
 function Findings({ items }: { items: GuardFinding[] }) {
   if (!items.length) return null;
@@ -86,9 +87,16 @@ export default function AlertDetail({ alert, onChange }: { alert: Alert; onChang
       ) : (
         <div className="triage">
           <p>{t.summary}</p>
+          {(!t.likely_true_positive || SEV_RANK[t.severity] < SEV_RANK[alert.severity]) && (
+            <p className="review-note">
+              The AI rates this lower than the detection rule ({alert.severity}). That is its opinion only: the
+              evidence above can contain text written to mislead it, so the alert's severity, status and
+              notifications stay as the rule decided. Check the evidence before dismissing.
+            </p>
+          )}
           <dl className="meta">
-            <div><dt>Verdict</dt><dd>{t.likely_true_positive ? "Likely malicious" : "Likely benign"}</dd></div>
-            <div><dt>Severity</dt><dd><span className={`sev ${t.severity}`} /> {t.severity}</dd></div>
+            <div><dt>AI verdict</dt><dd>{t.likely_true_positive ? "Likely malicious" : "Likely benign"}</dd></div>
+            <div><dt>AI severity</dt><dd><span className={`sev ${t.severity}`} /> {t.severity}</dd></div>
             <div><dt>Confidence</dt><dd>{t.confidence}</dd></div>
             <div><dt>Category</dt><dd>{t.owasp_category} · {t.attack_techniques.join(", ")}</dd></div>
           </dl>

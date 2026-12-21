@@ -1,6 +1,7 @@
 """HTTP API. Run with:  uvicorn threatlens.api:app --reload  (from backend/)."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import time
@@ -13,7 +14,6 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -47,6 +47,10 @@ FRONTEND_DIST = REPO_DIR / "frontend" / "dist"
 SESSION_COOKIE = "tl_session"
 CSRF_HEADER, CSRF_VALUE = "x-requested-with", "threatlens"
 LOGIN_MAX_FAILURES, LOGIN_WINDOW_S = 10, 15 * 60
+# However many addresses an attacker rotates through, one account takes at most this many wrong passwords an hour.
+LOGIN_ACCOUNT_MAX_FAILURES, LOGIN_ACCOUNT_WINDOW_S = 100, 3600
+HITS_MAX = 50_000  # rate-limit entries kept in memory; beyond it the least recently seen are forgotten
+PROVIDER_CHECK_S = 60  # how long a "is the LLM reachable" answer is reused by /api/health
 DEMO_SITE_NAME = "Demo shop"
 
 state: dict = {}
@@ -137,7 +141,6 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' 
        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
-@app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     h = response.headers
@@ -145,11 +148,12 @@ async def security_headers(request: Request, call_next):
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("X-Frame-Options", "DENY")
     h.setdefault("Referrer-Policy", "no-referrer")  # alert links carry ids: don't hand them to other sites
+    if request.url.path.startswith("/api/"):
+        h.setdefault("Cache-Control", "no-store")  # site keys, alerts: never kept by a browser or proxy cache
     https = request.url.scheme == "https" or (settings.trust_proxy and request.headers.get("x-forwarded-proto") == "https")
     if https:
         h.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 
 
 # ---- request guards ---------------------------------------------------------------------------------
@@ -170,8 +174,35 @@ def client_ip(request: Request, trust_proxy: bool | None = None) -> str:
 _hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
 
+def limit_key(ip: str) -> str:
+    """The address limits count by. An IPv6 /64 is one customer line (anyone holding one can use all 2^64
+    addresses in it), so it counts as one address."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 6:
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+def _forget_old_hits(now: float) -> None:
+    """Keep the table bounded: drop addresses idle for a minute, then, under a flood of addresses, the least
+    recently seen (their limits restart, which an attacker with that many addresses has anyway)."""
+    for key in [k for k, w in _hits.items() if not w or now - w[-1] > 60]:
+        del _hits[key]
+    if len(_hits) > HITS_MAX:
+        for key, _ in sorted(_hits.items(), key=lambda kv: kv[1][-1])[: len(_hits) - HITS_MAX // 2]:
+            del _hits[key]
+
+
 def _limited(client: str, bucket: str, per_min: int) -> bool:
-    now, window = time.monotonic(), _hits[(client, bucket)]
+    now = time.monotonic()
+    if len(_hits) > HITS_MAX:
+        _forget_old_hits(now)
+    window = _hits[(limit_key(client), bucket)]
     while window and now - window[0] > 60:
         window.popleft()
     if len(window) >= per_min:
@@ -195,6 +226,10 @@ async def guard_requests(request: Request, call_next):
         if _limited(client, "triage" if is_triage else "api", limit):
             return JSONResponse({"detail": "Rate limit exceeded, try again in a minute."}, status_code=429)
     return await call_next(request)
+
+
+# Registered last, so it is the outermost layer: the early 403/429 answers above get the headers too.
+app.middleware("http")(security_headers)
 
 
 def current_user(request: Request) -> User:
@@ -222,11 +257,11 @@ _login_failures: dict[str, deque[float]] = defaultdict(deque)
 _demo_triage: deque[float] = deque()
 
 
-def _recent_failures(key: str) -> int:
+def _recent_failures(key: str, span: float = LOGIN_WINDOW_S) -> int:
     window, now = _login_failures.get(key), time.monotonic()
     if window is None:
         return 0
-    while window and now - window[0] > LOGIN_WINDOW_S:
+    while window and now - window[0] > span:
         window.popleft()
     if not window:
         del _login_failures[key]  # keep the table from growing with every IP and username ever seen
@@ -234,9 +269,14 @@ def _recent_failures(key: str) -> int:
     return len(window)
 
 
-def _login_blocked(ip_key: str, user_key: str) -> bool:
+def _login_blocked(ip_key: str, user_key: str, account_key: str) -> bool:
     """An IP that keeps guessing is blocked. A username under attack doesn't lock its owner out: it only stops
-    IPs that have already guessed wrong, so a clean IP (the real user) can still sign in."""
+    IPs that have already guessed wrong, so a clean IP (the real user) can still sign in. But an attacker with
+    many addresses gets one guess from each: so each account also has a ceiling per hour across all addresses
+    (this one does lock the account for the rest of the hour; 100 guesses an hour can't crack a 12+ character
+    password, and a restart clears it)."""
+    if _recent_failures(account_key, LOGIN_ACCOUNT_WINDOW_S) >= LOGIN_ACCOUNT_MAX_FAILURES:
+        return True
     ip_failures = _recent_failures(ip_key)
     return ip_failures >= LOGIN_MAX_FAILURES or (_recent_failures(user_key) >= LOGIN_MAX_FAILURES and ip_failures > 0)
 
@@ -254,7 +294,8 @@ def auth_config():
 
 @app.post("/api/auth/login")
 def login(body: Credentials, request: Request, response: Response):
-    keys = (f"ip:{client_ip(request)}", f"user:{body.username.strip().lower()}")
+    name = body.username.strip().lower()
+    keys = (f"ip:{limit_key(client_ip(request))}", f"user:{name}", f"account:{name}")
     if _login_blocked(*keys):
         raise HTTPException(429, "Too many failed logins, try again in 15 minutes.")
     # Count the attempt before checking it, so a burst of parallel guesses can't all pass the check above.
@@ -431,7 +472,7 @@ async def _read_upload(file: UploadFile) -> str:
 def stream_limit_key(user: User, ip: str) -> str:
     """What the per-user stream limit counts by. Every public demo visitor shares one account, so demo
     streams are counted per visitor IP; otherwise one visitor's tabs could take live updates from everyone."""
-    return f"demo-ip:{ip}" if user.role == "demo" else user.id
+    return f"demo-ip:{limit_key(ip)}" if user.role == "demo" else user.id
 
 
 @app.get("/api/stream")
@@ -459,14 +500,22 @@ async def stream(request: Request, site_id: str | None = None, acc: Access = Dep
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+_provider_check: dict = {"at": float("-inf"), "ok": None}
+
+
 @app.get("/api/health")
 def health():
+    # Public: process, database, knowledge base, and only which provider (never its error text or model, and
+    # its reachability is checked at most once a minute: each check is a call to a paid API).
     provider = state["provider"]
-    info = {"name": provider.name, "model": provider.model} if provider else {"name": "offline", "model": "rules+retrieval"}
+    info = {"name": provider.name if provider else "offline"}
     if hasattr(provider, "available"):
-        info["available"] = provider.available()
-    if state["provider_error"]:
-        info["error"] = state["provider_error"]
+        now = time.monotonic()
+        if now - _provider_check["at"] > PROVIDER_CHECK_S:
+            _provider_check.update(at=now, ok=bool(provider.available()))
+        info["available"] = _provider_check["ok"]
+    elif state["provider_error"]:
+        info["available"] = False
     db_ok = state["db"].ping()
     body = {"status": "ok" if db_ok else "degraded", "provider": info, "knowledge_base": state["kb"].status(),
             "database": {"backend": state["db"].dialect, "ok": db_ok}}
@@ -588,6 +637,11 @@ async def agent_ingest(request: Request):
 
 @app.get("/api/baseline")
 def get_baseline(site_id: str | None = None, acc: Access = Depends(get_access)):
+    if not site_id and acc.user.role != "demo":  # a read never creates the manual-upload site
+        manual = state["sites"].find_manual(acc.user.id)
+        if manual is None:
+            return {"site_id": None, "state": "learning", "learned": False}
+        return _baseline_info(manual.id)
     return _baseline_info(_read_site(acc, site_id).id)
 
 

@@ -29,4 +29,4 @@ EXPOSE 7860
 # Secrets (GROQ_API_KEY etc.) come from the platform's secret settings, never from the image.
 # uvicorn's proxy-header mode is left off: the app reads X-Forwarded-For itself (TRUST_PROXY), taking the hop the proxy added.
 # Open live-dashboard streams would otherwise hold a deploy's shutdown until the platform kills the process.
-CMD ["sh", "-c", "uvicorn threatlens.api:app --host 0.0.0.0 --port ${PORT} --timeout-graceful-shutdown 5"]
+CMD ["sh", "-c", "uvicorn threatlens.api:app --host 0.0.0.0 --port ${PORT} --timeout-graceful-shutdown 5 --no-server-header"]

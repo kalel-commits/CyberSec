@@ -58,8 +58,8 @@ class Accounts:
         if not USERNAME.match(username):
             raise ValueError("Username must be 3-40 letters, digits, '.', '_' or '-'")
         check_password_rules(password, role)
-        if self.by_username(username) is not None:
-            raise ValueError("That username is taken")
+        if self.db.fetchone("SELECT 1 FROM users WHERE lower(username) = lower(?)", (username,)) is not None:
+            raise ValueError("That username is taken")  # also "Alice" next to "alice": they'd look the same
         user_id = uuid.uuid4().hex
         self.db.execute("INSERT INTO users (id, username, role, password_hash, disabled, created_at) VALUES (?, ?, ?, ?, 0, ?)",
                         (user_id, username, role, hash_password(password), _now_iso()))

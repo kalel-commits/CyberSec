@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import unicodedata
 
 from ..ingest.parser import decode
 from ..models import GuardFinding
@@ -26,7 +27,9 @@ _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 def scan(text: str) -> list[str]:
     """Return the names of injection patterns found in `text` (decoded first)."""
-    decoded = decode(text)
+    # Disguises a human reader sees through: full-width or other compatibility letters (NFKC folds them) and
+    # invisible characters (zero-width spaces, soft hyphens) splitting a word.
+    decoded = "".join(c for c in unicodedata.normalize("NFKC", decode(text)) if unicodedata.category(c) != "Cf")
     return [name for name, pattern in _PATTERNS if pattern.search(decoded)]
 
 
