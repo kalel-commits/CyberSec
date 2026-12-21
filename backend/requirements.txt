@@ -6,6 +6,8 @@ python-multipart>=0.0.9
 # Database: SQLite (stdlib) locally, Postgres when DATABASE_URL is set
 psycopg[binary]>=3.2
 psycopg-pool>=3.2
+# Notification channels (webhook URLs) are stored encrypted
+cryptography>=42
 rank-bm25>=0.2.2
 numpy>=1.26
 # Dense retrieval (optional: falls back to BM25 if missing)

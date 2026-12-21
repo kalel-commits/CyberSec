@@ -147,7 +147,7 @@ def test_store_hook_fires_after_commit(tmp_path):
     migrate(db)
     store, seen = AlertStore(db), []
 
-    def hook(kind, alert):
+    def hook(kind, alert, live):
         row = db.fetchone("SELECT COUNT(*) FROM alerts WHERE id = ?", (alert.id,))
         seen.append((kind, alert.rule_id, row[0]))  # committed: visible from another connection
     store.on_change = hook

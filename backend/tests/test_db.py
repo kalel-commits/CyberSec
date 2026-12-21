@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import reset_postgres
 
 from threatlens.detect.baseline import Baseline
 from threatlens.models import Alert
@@ -30,8 +31,7 @@ def db(request, tmp_path):
         if not url:
             pytest.skip("TEST_DATABASE_URL not set")
         database = Database(url)
-        for table in TABLES:
-            database.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+        reset_postgres(database)
     yield database
     database.close()
 

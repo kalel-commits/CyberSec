@@ -23,6 +23,8 @@ from .db import Database, database_url, migrate
 from .detect.baseline import Baseline
 from .events import EventBus, TooManyStreams, event_stream
 from .live import Pipeline
+from .notify.channels import Channels
+from .notify.notifier import Notifier
 from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
@@ -90,7 +92,13 @@ async def lifespan(_: FastAPI):
     state["db"] = db
     state["store"] = AlertStore(db)
     state["bus"] = bus = EventBus()
-    state["store"].on_change = lambda kind, alert: bus.publish(alert.site_id or "", kind, alert.model_dump(mode="json"))
+    state["channels"] = Channels(db, settings.secret_key)
+    state["notifier"] = notifier = Notifier(db, Sites(db), state["channels"], Accounts(db), settings)
+
+    def on_change(kind: str, alert: Alert, live: bool) -> None:
+        bus.publish(alert.site_id or "", kind, alert.model_dump(mode="json"))
+        notifier.offer(alert, live)
+    state["store"].on_change = on_change
     state["baselines"] = BaselineStore(db)
     state["accounts"] = Accounts(db)
     state["sites"] = Sites(db)
@@ -99,6 +107,7 @@ async def lifespan(_: FastAPI):
     if import_legacy_baseline(settings.data_dir / "baseline.json", state["baselines"]):
         state["sites"].set_baseline_state(DEFAULT_SITE, "active", None)  # it was in use before the upgrade
     bootstrap(db)
+    state["notifier"].start()
     state["provider_error"] = None
     try:
         state["provider"] = get_provider()
@@ -106,6 +115,7 @@ async def lifespan(_: FastAPI):
         state["provider"], state["provider_error"] = None, str(exc)
     yield
     state["bus"].close()
+    state["notifier"].stop()
     db.close()
 
 

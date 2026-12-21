@@ -102,7 +102,7 @@ class Pipeline:
             if source == "agent":
                 alerts = [a for a in alerts if a.rule_id not in CORRELATION_RULES]
                 alerts += self._correlate(site.id, events, now)
-            created, updated = self.store.upsert_merged(alerts, site.id, now=now)
+            created, updated = self.store.upsert_merged(alerts, site.id, now=now, live=source == "agent")
             return {"accepted": len(lines), "parsed": len(events), "alerts": len(alerts),
                     "alerts_created": created, "alerts_updated": updated}
 

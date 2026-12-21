@@ -40,13 +40,14 @@ def _in(ids: list[str]) -> str:
 class AlertStore:
     def __init__(self, db: Database):
         self.db = db
-        # Called with ("alert.created" | "alert.updated", alert) after each change is committed.
-        self.on_change: Callable[[str, Alert], None] | None = None
+        # Called with ("alert.created" | "alert.updated", alert, live) after each change is committed; `live`
+        # is true only for detections from the agent (not uploads, not analyst actions).
+        self.on_change: Callable[[str, Alert, bool], None] | None = None
 
-    def _notify(self, changes: list[tuple[str, Alert]]) -> None:
+    def _notify(self, changes: list[tuple[str, Alert]], live: bool = False) -> None:
         if self.on_change is not None:
             for kind, alert in changes:
-                self.on_change(kind, alert)
+                self.on_change(kind, alert, live)
 
     def upsert_many(self, alerts: list[Alert], site_id: str) -> int:
         """Insert new alerts for a site; an alert already stored keeps its analyst state."""
@@ -59,7 +60,7 @@ class AlertStore:
                     (a.id, site_id, a.model_dump_json()))
         return added
 
-    def upsert_merged(self, alerts: list[Alert], site_id: str, now: float) -> tuple[int, int]:
+    def upsert_merged(self, alerts: list[Alert], site_id: str, now: float, live: bool = False) -> tuple[int, int]:
         """Store detections, merging each into the site's open alert for the same attack. Returns
         (created, updated). A detection already merged (the same log uploaded again) changes nothing."""
         created = updated = 0
@@ -91,7 +92,7 @@ class AlertStore:
                 created += inserted
                 if inserted:
                     changes.append(("alert.created", new))
-        self._notify(changes)
+        self._notify(changes, live)
         return created, updated
 
     def save(self, alert: Alert) -> None:

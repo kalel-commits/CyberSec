@@ -63,21 +63,35 @@ class Settings:
     # Storage
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("THREATLENS_DATA", str(REPO_DIR / ".data"))))
     # Unset: a SQLite file in data_dir. Production: a Postgres URL (never printed; see db.redact_url).
-    database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", ""))
+    database_url: str = field(repr=False, default_factory=lambda: os.getenv("DATABASE_URL", ""))
     db_pool_max: int = field(default_factory=lambda: int(os.getenv("DB_POOL_MAX", "4")))
 
     # Accounts. The admin is created on first start (its password is never overwritten afterwards); the demo
     # account's password is public by design and reset to this value on every start.
     admin_username: str = field(default_factory=lambda: os.getenv("ADMIN_USERNAME", ""))
-    admin_password: str = field(default_factory=lambda: os.getenv("ADMIN_PASSWORD", ""))
+    admin_password: str = field(repr=False, default_factory=lambda: os.getenv("ADMIN_PASSWORD", ""))
     demo_username: str = field(default_factory=lambda: os.getenv("DEMO_USERNAME", ""))
-    demo_password: str = field(default_factory=lambda: os.getenv("DEMO_PASSWORD", ""))
+    demo_password: str = field(repr=False, default_factory=lambda: os.getenv("DEMO_PASSWORD", ""))
     demo_login_hint: bool = field(default_factory=lambda: _bool("DEMO_LOGIN_HINT", False))
     session_hours: int = field(default_factory=lambda: int(os.getenv("SESSION_HOURS", "12")))
     # The public demo shares one LLM quota: AI triage runs by demo users, all together, per hour.
     demo_triage_per_hour: int = field(default_factory=lambda: int(os.getenv("DEMO_TRIAGE_PER_HOUR", "20")))
     # Behind a reverse proxy (Render): take the client IP from the last X-Forwarded-For hop.
     trust_proxy: bool = field(default_factory=lambda: _bool("TRUST_PROXY", False))
+
+    # Alert routing. SECRET_KEY encrypts stored webhook URLs; PUBLIC_URL makes links in messages.
+    secret_key: str | None = field(repr=False, default_factory=lambda: os.getenv("SECRET_KEY") or None)
+    public_url: str | None = field(default_factory=lambda: os.getenv("PUBLIC_URL") or None)
+    notify_min_severity: str = field(default_factory=lambda: os.getenv("NOTIFY_MIN_SEVERITY", "high").lower())
+    # Defaults for the admin's own sites (owners set their channels on the Sites page).
+    notify_discord_webhook: str | None = field(repr=False, default_factory=lambda: os.getenv("NOTIFY_DISCORD_WEBHOOK") or None)
+    notify_slack_webhook: str | None = field(repr=False, default_factory=lambda: os.getenv("NOTIFY_SLACK_WEBHOOK") or None)
+    notify_email_to: str | None = field(default_factory=lambda: os.getenv("NOTIFY_EMAIL_TO") or None)
+    smtp_host: str | None = field(default_factory=lambda: os.getenv("SMTP_HOST") or None)
+    smtp_port: int = field(default_factory=lambda: int(os.getenv("SMTP_PORT", "587")))
+    smtp_user: str | None = field(default_factory=lambda: os.getenv("SMTP_USER") or None)
+    smtp_password: str | None = field(repr=False, default_factory=lambda: os.getenv("SMTP_PASSWORD") or None)
+    smtp_from: str | None = field(default_factory=lambda: os.getenv("SMTP_FROM") or None)
 
     # Limits (OWASP LLM10 Unbounded Consumption)
     max_upload_bytes: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024))))

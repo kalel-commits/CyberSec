@@ -42,3 +42,9 @@ def sign_in(monkeypatch):
         assert r.status_code == 200, r.text
         return client
     return _sign_in
+
+
+def reset_postgres(database) -> None:
+    """An empty test database: every table of earlier runs gone, whatever migrations added."""
+    database.execute("DROP SCHEMA public CASCADE")
+    database.execute("CREATE SCHEMA public")

@@ -47,6 +47,15 @@ MIGRATIONS: list[Migration] = [
         "raw TEXT NOT NULL)",
         "CREATE INDEX correlation_site ON correlation_window (site_id, received_at)",
     ]),
+    (5, "alert_routing", [
+        # One channel of each kind per owner; `secret` is the Fernet-encrypted webhook URL or address.
+        "CREATE TABLE notify_channels (owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+        "kind TEXT NOT NULL, secret TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (owner_id, kind))",
+        # Every notification outcome: sent, failed, suppressed (rate limit), dropped (queue full).
+        "CREATE TABLE notifications (id TEXT PRIMARY KEY, alert_id TEXT, site_id TEXT NOT NULL, kind TEXT, "
+        "severity TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL)",
+        "CREATE INDEX notifications_alert ON notifications (alert_id)",
+    ]),
 ]
 
 # Any fixed number; Postgres serialises everyone who asks for the same advisory lock.

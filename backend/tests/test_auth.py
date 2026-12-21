@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from conftest import reset_postgres
 from fastapi import HTTPException
 
 from threatlens.auth import Access, Accounts, Sites, hash_password, verify_password
@@ -25,8 +26,7 @@ def db(request, tmp_path):
         if not url:
             pytest.skip("TEST_DATABASE_URL not set")
         database = Database(url)
-        for table in TABLES:
-            database.execute(f"DROP TABLE IF EXISTS {table} CASCADE")
+        reset_postgres(database)
     migrate(database)
     yield database
     database.close()
