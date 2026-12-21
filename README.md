@@ -297,6 +297,23 @@ curl https://your-threatlens/api/v1/ingest \
   rules alert from the first line. Requests that hit a signature or got an error are never learned. "Relearn" on
   the Sites page starts over; a baseline learned from an uploaded file is used at once.
 
+Alerts that reach you: each owner adds a Discord webhook, a Slack webhook or an email address under
+**Sites → Notifications** ("Send test" checks it). A message arrives within seconds with the site, rule, severity,
+source IP, count and a short evidence excerpt, plus a link that opens the alert.
+
+- **What notifies.** Signature-rule alerts at or above `NOTIFY_MIN_SEVERITY` (default `high`) from the agent, when
+  created and when their severity goes up. Baseline and error-burst alerts never notify (they wait under Needs
+  review), and neither do uploads or the demo site.
+- **No floods.** At most 10 messages per site every 10 minutes, then one summary ("12 more alerts"). Failed
+  deliveries are retried 3 times; the alert shows "Notification: sent / failed / held back".
+- **Secrets.** Webhook URLs are stored encrypted with a key derived from `SECRET_KEY` (required to save channels)
+  and only ever shown masked. Only real Discord and Slack webhook addresses are accepted, so the server can't be
+  pointed at other hosts. Message text is escaped so a log line can't ping `@everyone` or inject links.
+- **Email** needs `SMTP_HOST`, `SMTP_PORT` (587 STARTTLS, 465 TLS), `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`;
+  any free SMTP relay works. `PUBLIC_URL` makes the links in messages absolute.
+- **Admin defaults.** `NOTIFY_DISCORD_WEBHOOK`, `NOTIFY_SLACK_WEBHOOK` and `NOTIFY_EMAIL_TO` apply to the admin's
+  own sites when the admin hasn't set that channel in the UI.
+
 Storage: alerts and the learned baseline live in a database.
 
 - `DATABASE_URL` unset: a SQLite file, `threatlens.db` in `THREATLENS_DATA` (default `.data/`). Good for local runs.
@@ -310,7 +327,10 @@ Storage: alerts and the learned baseline live in a database.
 
 The `Dockerfile` builds the UI and API into one container (embedding model baked in, runs as non-root on `$PORT`).
 On [Render](https://render.com): **New → Blueprint**, pick this repo, and enter `GROQ_API_KEY`, `DATABASE_URL`,
-`ADMIN_USERNAME` and `ADMIN_PASSWORD` when asked (`render.yaml` sets the rest, including the public demo login).
+`ADMIN_USERNAME` and `ADMIN_PASSWORD` when asked (`render.yaml` sets the rest, including the public demo login
+and a generated `SECRET_KEY`; set `PUBLIC_URL` to the site's address, and the `SMTP_*` values if you want email).
+Keep `SECRET_KEY` once set: changing it makes stored notification channels unreadable (they are skipped and must be
+entered again).
 For `DATABASE_URL`, create a free Postgres database (for example on [Neon](https://neon.tech)) and use its
 direct connection string. Without it, the free instance's disk is wiped on every restart and deploy, taking
 accounts, site keys and alerts with it. The free instance sleeps when idle; the first request after that takes
@@ -320,7 +340,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 254 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, API
+pytest -q                          # 289 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -346,6 +366,8 @@ backend/threatlens/
   admin.py                `python -m threatlens.admin` for accounts
   live.py                 agent batches: detection, 15-minute correlation window, baseline learning
   merge.py                one alert per ongoing attack
+  events.py               live event bus and the SSE stream
+  notify/                 Discord/Slack/email channels (encrypted), safe messages, rate-limited delivery
   store.py                alerts and baselines in the database
   api.py                  FastAPI
 agent/                    log agent (standard library only) and its systemd unit
@@ -357,7 +379,7 @@ data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" 
 
 ## Roadmap
 
-- Log agent, live dashboard and Discord/Slack/email alerts (the ingest API, site keys and baseline learning are done; design in `docs/superpowers/specs/`)
+- Retention, health monitoring and a silent-agent alert (design in `docs/superpowers/specs/`)
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage

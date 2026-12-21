@@ -31,6 +31,21 @@ services:
       # Render's proxy adds the real client IP as the last X-Forwarded-For hop.
       - key: TRUST_PROXY
         value: "1"
+      # Encrypts stored notification webhooks; generated once. Don't change it later.
+      - key: SECRET_KEY
+        generateValue: true
+      # This service's address, for links in alert messages (e.g. https://threatlens-xxxx.onrender.com).
+      - key: PUBLIC_URL
+        sync: false
+      # Optional email delivery through any SMTP relay.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM
+        sync: false
       # If the free 512 MB instance runs out of memory, set this to 0 (BM25-only retrieval).
       - key: DENSE_RETRIEVAL
         value: "1"
