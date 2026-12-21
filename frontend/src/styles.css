@@ -165,3 +165,4 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 td.actions { text-align: right; white-space: nowrap; }
 td.actions button + button { margin-left: 6px; }
 .review-note { padding: 10px 14px; margin: 0; font-size: 12px; border-bottom: 1px solid var(--border); }
+.notify { margin-top: 32px; } .notify input { width: 100%; min-width: 280px; }

@@ -275,3 +275,95 @@ def test_send_posts_json_and_reports_safely():
         send("slack", f"http://127.0.0.1:{server.server_port}/services/x", {"text": "hi"}, settings())
     assert "redirect" in str(exc.value).lower()
     server.server_close()
+
+
+# ---- API --------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    import importlib
+    env = {"THREATLENS_DATA": str(tmp_path), "ADMIN_USERNAME": "admin", "ADMIN_PASSWORD": "admin-password-123",
+           "RATE_LIMIT_PER_MIN": "10000", "SECRET_KEY": KEY, "PUBLIC_URL": "https://tl.example",
+           "DEMO_USERNAME": "demo", "DEMO_PASSWORD": "demo"}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for k in ("DATABASE_URL", "TRUST_PROXY", "SMTP_HOST", "SMTP_FROM", "NOTIFY_DISCORD_WEBHOOK", "NOTIFY_SLACK_WEBHOOK"):
+        monkeypatch.delenv(k, raising=False)
+    import threatlens.api as api_module
+    import threatlens.config as config
+    importlib.reload(config)
+    importlib.reload(api_module)
+    return api_module
+
+
+@pytest.fixture
+def client(api):
+    from fastapi.testclient import TestClient
+    with TestClient(api.app) as c:
+        c.headers["X-Requested-With"] = "threatlens"
+        yield c
+
+
+def login(client, user, password):
+    assert client.post("/api/auth/login", json={"username": user, "password": password}).status_code == 200
+
+
+def test_notify_routes(client, api):
+    api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    api.state["accounts"].create_user("bob", "bob-password-123", "owner")
+    assert client.get("/api/notify").status_code == 401
+    login(client, "alice", "alice-password-1")
+    assert client.put("/api/notify/discord", json={"target": "https://evil.example/x"}).status_code == 400
+    r = client.put("/api/notify/discord", json={"target": DISCORD})
+    assert r.status_code == 200 and "AbCdEf" not in r.text
+    body = client.get("/api/notify").json()
+    assert body["channels"] == [{"kind": "discord", "masked": "discord.com/api/webhooks/…6789",
+                                 "created_at": body["channels"][0]["created_at"]}]
+    assert body["secret_key_set"] is True and body["email_available"] is False and "env_defaults" not in body
+    assert client.put("/api/notify/email", json={"target": "a@example.com"}).status_code == 400  # no SMTP here
+    client.post("/api/auth/logout")
+    login(client, "bob", "bob-password-123")
+    assert client.get("/api/notify").json()["channels"] == []  # channels are per owner
+    client.post("/api/auth/logout")
+    login(client, "demo", "demo")
+    assert client.get("/api/notify").status_code == 403
+    assert client.put("/api/notify/discord", json={"target": DISCORD}).status_code == 403
+    client.post("/api/auth/logout")
+    login(client, "alice", "alice-password-1")
+    assert client.delete("/api/notify/discord").status_code == 200
+    assert client.get("/api/notify").json()["channels"] == []
+
+
+def test_test_endpoint_safe_error(client, api, monkeypatch):
+    api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    login(client, "alice", "alice-password-1")
+    assert client.post("/api/notify/discord/test").status_code == 404
+    client.put("/api/notify/discord", json={"target": DISCORD})
+    sent = []
+    monkeypatch.setattr(api.state["notifier"], "deliver", lambda kind, target, payload: sent.append((kind, payload)))
+    assert client.post("/api/notify/discord/test").json() == {"ok": True}
+    assert "test" in sent[0][1]["content"].lower()
+
+    def boom(kind, target, payload):
+        raise RuntimeError(f"cannot reach {target}")
+    monkeypatch.setattr(api.state["notifier"], "deliver", boom)
+    r = client.post("/api/notify/discord/test")
+    assert r.json()["ok"] is False and "AbCdEf" not in r.text
+
+
+def test_alert_shows_notify_status(client, api, monkeypatch):
+    owner = api.state["accounts"].create_user("alice", "alice-password-1", "owner")
+    site, key = api.state["sites"].create(owner.id, "Shop")
+    api.state["channels"].set(owner.id, "discord", DISCORD)
+    sent = []
+    monkeypatch.setattr(api.state["notifier"], "deliver", lambda kind, target, payload: sent.append(payload))
+    line = '203.0.113.5 - - [21/Dec/2026:10:00:00 +0000] "GET /p?id=1%27%20UNION%20SELECT%20pass%20FROM%20users-- HTTP/1.1" 200 1 "-" "x"'
+    client.post("/api/v1/ingest", json={"lines": [line]}, headers={"Authorization": f"Bearer {key}"})
+    for _ in range(50):
+        if sent:
+            break
+        time.sleep(0.1)
+    login(client, "alice", "alice-password-1")
+    [alert] = client.get(f"/api/alerts?site_id={site.id}").json()
+    detail = client.get(f"/api/alerts/{alert['id']}").json()
+    assert detail["notify"] == "sent" and f"https://tl.example/?alert={alert['id']}" in sent[0]["content"]

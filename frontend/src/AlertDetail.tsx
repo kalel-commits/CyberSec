@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type Alert, type GuardFinding, type KbDoc } from "./api";
 
 function Findings({ items }: { items: GuardFinding[] }) {
@@ -20,6 +20,8 @@ export default function AlertDetail({ alert, onChange }: { alert: Alert; onChang
   const [error, setError] = useState<string | null>(null);
   const [openDoc, setOpenDoc] = useState<KbDoc | null>(null);
   const t = alert.triage;
+  const [notify, setNotify] = useState<string | null>(null);
+  useEffect(() => { api.alert(alert.id).then((a) => setNotify(a.notify)).catch(() => setNotify(null)); }, [alert.id, alert.severity]);
 
   const act = async (fn: () => Promise<Alert>) => {
     setBusy(true);
@@ -101,6 +103,13 @@ export default function AlertDetail({ alert, onChange }: { alert: Alert; onChang
         </div>
       )}
 
+      {notify && (
+        <p className={notify === "failed" ? "error-inline" : "muted"}>
+          Notification: {notify === "failed" ? "failed (check the channel on the Sites page)"
+            : notify === "suppressed" ? "held back by the rate limit (included in a summary)"
+            : notify === "dropped" ? "not sent (the queue was full)" : "sent"}
+        </p>
+      )}
       <div className="decide">
         <span className="muted">Analyst decision</span>
         <button disabled={busy || alert.status === "confirmed"} onClick={() => act(() => api.decide(alert.id, "confirmed"))}>

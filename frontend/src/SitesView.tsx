@@ -1,3 +1,4 @@
+import NotifyPanel from "./NotifyPanel";
 import { useState, type FormEvent } from "react";
 import { api, type Me, type Site } from "./api";
 
@@ -108,6 +109,7 @@ export default function SitesView({ me, sites, onChange }: { me: Me; sites: Site
         </tbody>
       </table>
       {sites.length === 0 && <p className="empty">No sites yet.</p>}
+      {me.role !== "demo" && <NotifyPanel />}
     </div>
   );
 }

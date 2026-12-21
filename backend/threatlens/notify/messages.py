@@ -58,3 +58,12 @@ def summary(kind: str, site_name: str, more: int, link: str | None):
     if kind == "slack":
         return {"text": _slack_escape(text) + (f"\n{_slack_escape(link)}" if link else "")}
     return _flat(f"[ThreatLens] {more} more alerts on {site_name}", 200), text + (f"\n\n{link}\n" if link else "\n")
+
+
+def test(kind: str, site_owner: str):
+    text = f"ThreatLens test message for {_flat(site_owner, 40)}: this channel will receive alerts for real attacks."
+    if kind == "discord":
+        return {"username": "ThreatLens", "content": text, "allowed_mentions": {"parse": []}}
+    if kind == "slack":
+        return {"text": _slack_escape(text)}
+    return "[ThreatLens] Test message", text + "\n"

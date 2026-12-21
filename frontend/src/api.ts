@@ -142,7 +142,20 @@ const upload = (file: File): RequestInit => {
   return { method: "POST", body: form };
 };
 
+export type NotifyKind = "discord" | "slack" | "email";
+export interface NotifySettings {
+  channels: { kind: NotifyKind; masked: string; created_at: string | null }[];
+  email_available: boolean;
+  secret_key_set: boolean;
+  env_defaults?: NotifyKind[];
+}
+
 export const api = {
+  alert: (id: string) => call<Alert & { notify: string | null }>(`/api/alerts/${encodeURIComponent(id)}`),
+  notify: () => call<NotifySettings>("/api/notify"),
+  setChannel: (kind: NotifyKind, target: string) => call<NotifySettings>(`/api/notify/${kind}`, json("PUT", { target })),
+  deleteChannel: (kind: NotifyKind) => call<NotifySettings>(`/api/notify/${kind}`, { method: "DELETE" }),
+  testChannel: (kind: NotifyKind) => call<{ ok: boolean; error?: string }>(`/api/notify/${kind}/test`, { method: "POST" }),
   health: () => call<Health>("/api/health"),
   authConfig: () => call<{ demo: { username: string; password: string } | null }>("/api/auth/config"),
   login: (username: string, password: string) => call<Me>("/api/auth/login", json("POST", { username, password })),

@@ -32,7 +32,8 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const [siteId, setSiteId] = useState<string>(""); // "" = all visible sites
   const [baseline, setBaseline] = useState<BaselineInfo | null>(null);
   const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A notification links to /?alert=<id>: open that alert.
+  const [selectedId, setSelectedId] = useState<string | null>(() => new URLSearchParams(window.location.search).get("alert"));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState(false);

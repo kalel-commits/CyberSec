@@ -24,7 +24,8 @@ from .detect.baseline import Baseline
 from .events import EventBus, TooManyStreams, event_stream
 from .live import Pipeline
 from .notify.channels import Channels
-from .notify.notifier import Notifier
+from .notify import messages as notify_messages
+from .notify.notifier import Notifier, safe_error
 from .llm.providers import LLMError, get_provider
 from .models import Alert
 from .pipeline import triage
@@ -567,9 +568,65 @@ def _alert(alert_id: str, acc: Access) -> Alert:
     return alert
 
 
-@app.get("/api/alerts/{alert_id}", response_model=Alert)
+@app.get("/api/alerts/{alert_id}")
 def get_alert(alert_id: str, acc: Access = Depends(get_access)):
-    return _alert(alert_id, acc)
+    alert = _alert(alert_id, acc)
+    # notify: "sent" | "failed" | "suppressed" | "dropped" | None, so a broken webhook is visible
+    return {**alert.model_dump(mode="json"), "notify": state["notifier"].status(alert.id)}
+
+
+# ---- notification channels -------------------------------------------------------------------------
+
+NotifyKind = Literal["discord", "slack", "email"]
+
+
+class ChannelIn(BaseModel):
+    target: str = Field(max_length=500)
+
+
+def _email_available() -> bool:
+    return bool(settings.smtp_host and settings.smtp_from)
+
+
+@app.get("/api/notify")
+def list_channels(user: User = Depends(require_role("owner", "admin"))):
+    body = {"channels": state["channels"].list(user.id), "email_available": _email_available(),
+            "secret_key_set": bool(settings.secret_key)}
+    if user.role == "admin":  # used for the admin's own sites when a kind isn't set here
+        body["env_defaults"] = [k for k, v in (("discord", settings.notify_discord_webhook),
+                                               ("slack", settings.notify_slack_webhook),
+                                               ("email", settings.notify_email_to if _email_available() else None)) if v]
+    return body
+
+
+@app.put("/api/notify/{kind}")
+def set_channel(kind: NotifyKind, body: ChannelIn, user: User = Depends(require_role("owner", "admin"))):
+    if kind == "email" and not _email_available():
+        raise HTTPException(400, "Email isn't configured on this server (SMTP_HOST, SMTP_FROM)")
+    try:
+        state["channels"].set(user.id, kind, body.target)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None  # messages never contain the target
+    return list_channels(user)
+
+
+@app.delete("/api/notify/{kind}")
+def delete_channel(kind: NotifyKind, user: User = Depends(require_role("owner", "admin"))):
+    state["channels"].delete(user.id, kind)
+    return list_channels(user)
+
+
+@app.post("/api/notify/{kind}/test")
+def test_channel(kind: NotifyKind, user: User = Depends(require_role("owner", "admin"))):
+    """Send one test message now (one attempt). The answer says only whether it worked, never the target."""
+    target = state["channels"].targets(user.id).get(kind)
+    if target is None:
+        raise HTTPException(404, f"No {kind} channel set")
+    try:
+        state["notifier"].deliver(kind, target, notify_messages.test(kind, user.username))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": safe_error(exc)}
+    return {"ok": True}
 
 
 @app.post("/api/alerts/{alert_id}/triage", response_model=Alert)

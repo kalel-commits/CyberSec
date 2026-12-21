@@ -104,7 +104,7 @@ def _send_email(to: str, payload, settings) -> None:
         raise DeliveryError("the mail server could not be reached or refused the message") from None
 
 
-def _safe(exc: Exception) -> str:
+def safe_error(exc: Exception) -> str:
     return str(exc) if isinstance(exc, DeliveryError) else f"unexpected {type(exc).__name__}"
 
 
@@ -193,7 +193,7 @@ class Notifier:
                 self.deliver(kind, target, payload)
                 return None
             except Exception as exc:  # noqa: BLE001 - any failure is retried, then recorded
-                error = _safe(exc)
+                error = safe_error(exc)
                 if attempt < ATTEMPTS - 1:
                     wait = getattr(exc, "retry_after", None) or 2 ** attempt
                     self.sleep(min(float(wait), 30.0))
