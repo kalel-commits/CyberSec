@@ -46,6 +46,12 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      # One JSON object per log line, which Render's log search reads well.
+      - key: LOG_JSON
+        value: "1"
+      # Size of the Postgres plan in MB (Neon free: 512); the Status page warns above 80%.
+      - key: DB_QUOTA_MB
+        value: "512"
       # If the free 512 MB instance runs out of memory, set this to 0 (BM25-only retrieval).
       - key: DENSE_RETRIEVAL
         value: "1"

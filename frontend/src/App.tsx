@@ -5,8 +5,9 @@ import EvalView from "./EvalView";
 import Login from "./Login";
 import SitesView from "./SitesView";
 import UsersView from "./UsersView";
+import StatusView from "./StatusView";
 
-type View = "alerts" | "review" | "sites" | "users" | "eval";
+type View = "alerts" | "review" | "sites" | "users" | "status" | "eval";
 
 const RANK: Record<string, number> = { low: 0, medium: 1, high: 2, critical: 3 };
 const bySeverity = (a: Alert, b: Alert) =>
@@ -139,7 +140,7 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
     ["alerts", "Alerts"],
     ["review", "Needs review"],
     ["sites", "Sites"],
-    ...(me.role === "admin" ? [["users", "Users"] as [View, string]] : []),
+    ...(me.role === "admin" ? [["users", "Users"] as [View, string], ["status", "Status"] as [View, string]] : []),
     ["eval", "Evaluation"],
   ];
 
@@ -184,6 +185,7 @@ function Dashboard({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
       {view === "eval" && <EvalView />}
       {view === "sites" && <SitesView me={me} sites={sites} onChange={refresh} />}
       {view === "users" && me.role === "admin" && <UsersView me={me} />}
+      {view === "status" && me.role === "admin" && <StatusView />}
       {(view === "alerts" || view === "review") && (
         <main>
           <aside>

@@ -44,7 +44,7 @@ export interface Alert {
   statuses: number[];
   guard_findings: GuardFinding[];
   details?: string[];
-  status: "new" | "triaged" | "confirmed" | "false_positive";
+  status: "new" | "triaged" | "confirmed" | "false_positive" | "resolved";
   triage: Triage | null;
   site_id?: string | null;
 }
@@ -150,7 +150,21 @@ export interface NotifySettings {
   env_defaults?: NotifyKind[];
 }
 
+export interface StatusSite {
+  id: string; name: string; owner: string | null; is_demo: boolean; has_key: boolean;
+  last_seen_at: string | null; lines_received: number; lines_per_min: number; dropped_lines: number;
+  agent_version: string | null; baseline_state: string; silent: boolean;
+}
+export interface SystemStatus {
+  sites: StatusSite[];
+  notifications: { queue: number; sent_24h: number; failed_24h: number };
+  database: { backend: string; bytes: number | null; quota_bytes: number; warning: boolean };
+  cleanup: { ran_at: string; deleted: Record<string, number>; storage_warning: boolean } | null;
+  streams: number;
+}
+
 export const api = {
+  status: () => call<SystemStatus>("/api/status"),
   alert: (id: string) => call<Alert & { notify: string | null }>(`/api/alerts/${encodeURIComponent(id)}`),
   notify: () => call<NotifySettings>("/api/notify"),
   setChannel: (kind: NotifyKind, target: string) => call<NotifySettings>(`/api/notify/${kind}`, json("PUT", { target })),

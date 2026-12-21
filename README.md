@@ -314,6 +314,24 @@ source IP, count and a short evidence excerpt, plus a link that opens the alert.
 - **Admin defaults.** `NOTIFY_DISCORD_WEBHOOK`, `NOTIFY_SLACK_WEBHOOK` and `NOTIFY_EMAIL_TO` apply to the admin's
   own sites when the admin hasn't set that channel in the UI.
 
+Keeping it healthy (the free database never fills up, and silence is noticed):
+
+- **Retention.** A cleanup runs at start-up and hourly: alerts are deleted 90 days after their last change
+  (`RETAIN_ALERTS_DAYS`), dismissed ones after 30 (`RETAIN_DISMISSED_DAYS`), along with their notification records,
+  correlation-window rows older than 15 minutes and expired sessions. Raw log lines are never stored. Age counts
+  from when ThreatLens stored or last changed the alert, so an uploaded log from 2019 isn't deleted at once.
+- **Storage guard.** Above 80% of `DB_QUOTA_MB` (default 512, Neon's free size) the Status page warns and dismissed
+  alerts are kept 7 days.
+- **Silent agent.** A site whose agent sent something in the last 24 hours and then nothing, not even its
+  once-a-minute heartbeat, for 10 minutes gets an "Agent stopped sending logs" alert (notified like an attack).
+  It is marked resolved when the agent sends again.
+- **Status page** (admin): every agent's last contact, lines per minute, dropped lines, version and baseline state;
+  notifications sent and failed in the last 24 hours; database size; the last cleanup.
+- **Health.** `GET /api/health` (public, no customer data) answers 503 when the database is unreachable. A free
+  uptime pinger (e.g. UptimeRobot) on it tells you when ThreatLens itself is down; note that pinging also keeps
+  a free Render instance awake, which uses most of its monthly free hours.
+- **Logs.** `LOG_JSON=1` writes one JSON object per line to stdout (no secrets, no log lines from your sites).
+
 Storage: alerts and the learned baseline live in a database.
 
 - `DATABASE_URL` unset: a SQLite file, `threatlens.db` in `THREATLENS_DATA` (default `.data/`). Good for local runs.
@@ -340,7 +358,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 296 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
+pytest -q                          # 317 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, notifications, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
@@ -367,6 +385,8 @@ backend/threatlens/
   live.py                 agent batches: detection, 15-minute correlation window, baseline learning
   merge.py                one alert per ongoing attack
   events.py               live event bus and the SSE stream
+  maintenance.py          retention, storage guard, silent-agent alert, lines/minute
+  logs.py                 JSON log format
   notify/                 Discord/Slack/email channels (encrypted), safe messages, rate-limited delivery
   store.py                alerts and baselines in the database
   api.py                  FastAPI
@@ -379,7 +399,7 @@ data/samples/normal_traffic.log   a week of normal shop browsing; "Load sample" 
 
 ## Roadmap
 
-- Retention, health monitoring and a silent-agent alert (design in `docs/superpowers/specs/`)
+- One-command demo kit (docker compose) and a written security review (design in `docs/superpowers/specs/`)
 - Sigma rule export for confirmed alerts (detection-as-code)
 - Ingest from Wazuh / Elastic, and replay of Atomic Red Team telemetry
 - RAGAS faithfulness scoring for LLM triage
