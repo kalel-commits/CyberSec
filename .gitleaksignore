@@ -1,0 +1,7 @@
+# Reviewed 2026-12-21 (docs/security-review.md): deliberate fake values, not secrets.
+# README example with the placeholder key "tl_your_site_key"
+00d600b200a0989ef06c7c2b831e9f27bb006177:README.md:curl-auth-header:263
+# Labelled detection dataset: a made-up token in a URL, so the "secret in URL" rule has something to catch
+caac25ccb9058f28fc546eb9c2443406539f8423:backend/eval/datasets/detection.jsonl:generic-api-key:42
+# Demo access log: a made-up Stripe-style key in a URL, for the same rule
+caac25ccb9058f28fc546eb9c2443406539f8423:data/samples/access.log:stripe-access-token:33

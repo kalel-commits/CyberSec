@@ -69,6 +69,8 @@ class Settings:
     # DB_QUOTA_MB (Neon's free plan: 512) dismissed alerts are kept 7 days.
     retain_alerts_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_ALERTS_DAYS", "90")))
     retain_dismissed_days: int = field(default_factory=lambda: int(os.getenv("RETAIN_DISMISSED_DAYS", "30")))
+    # Interactive API docs (/docs, /openapi.json): off unless asked for, so production doesn't publish its map.
+    api_docs: bool = field(default_factory=lambda: os.getenv("API_DOCS", "0") == "1")
     log_json: bool = field(default_factory=lambda: os.getenv("LOG_JSON", "0") == "1")
     db_quota_mb: float = field(default_factory=lambda: float(os.getenv("DB_QUOTA_MB", "512")))
 

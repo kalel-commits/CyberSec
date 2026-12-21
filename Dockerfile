@@ -14,7 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     LLM_PROVIDER=offline PORT=7860
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
-RUN pip install --no-cache-dir -r backend/requirements.txt
+# The base image's pip has published advisories (pip-audit, 2026-12): upgrade it before using it.
+RUN pip install --no-cache-dir --upgrade pip \
+ && pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/ backend/
 COPY data/ data/
 COPY --from=ui /ui/dist frontend/dist

@@ -127,7 +127,28 @@ async def lifespan(_: FastAPI):
     db.close()
 
 
-app = FastAPI(title="ThreatLens", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="ThreatLens", version="0.2.0", lifespan=lifespan,
+              docs_url="/docs" if settings.api_docs else None, redoc_url=None,
+              openapi_url="/openapi.json" if settings.api_docs else None)
+
+# Scripts, styles and data only from ThreatLens itself; never framed (clickjacking); no plugins. The UI has no
+# inline scripts, so none are allowed: an XSS that slipped past React's escaping still couldn't run.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    h = response.headers
+    h.setdefault("Content-Security-Policy", CSP)
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "no-referrer")  # alert links carry ids: don't hand them to other sites
+    https = request.url.scheme == "https" or (settings.trust_proxy and request.headers.get("x-forwarded-proto") == "https")
+    if https:
+        h.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 
 
