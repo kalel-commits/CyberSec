@@ -114,8 +114,9 @@ def build_plan(seed: int = 7, rounds: int = 1, attacks: bool = True, shoppers_pe
         if attacks:
             for steps in _attacks(rng):
                 at = rng.randrange(len(chunk) + 1)
-                for offset, req in enumerate(steps):
-                    chunk.insert(min(at + offset * rng.randrange(1, 4), len(chunk)), req)
+                for req in steps:  # each step lands after the previous one, with a few shoppers in between
+                    chunk.insert(at, req)
+                    at = min(at + 1 + rng.randrange(3), len(chunk))
         plan.extend(chunk)
     return plan
 

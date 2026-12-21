@@ -66,3 +66,11 @@ def test_normal_browsing_raises_nothing(shop, seed):
 def test_plan_is_reproducible():
     assert attack.build_plan(seed=5) == attack.build_plan(seed=5)
     assert attack.build_plan(seed=5) != attack.build_plan(seed=6)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_each_attacker_keeps_its_order(seed):
+    plan = attack.build_plan(seed=seed)
+    brute = [r for r in plan if r.label == "brute force"]
+    assert [r.headers["X-Demo-Password"] for r in brute] == [f"guess{i}" for i in range(8)] + [attack.DEMO_PASSWORD]
+    assert [r.path for r in plan if r.label == "secrets probe"] == ["/.env", "/.git/config"]
