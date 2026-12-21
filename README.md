@@ -7,9 +7,10 @@ A RAG-powered SOC assistant for web attacks. It reads web server access logs, de
 ## How it works
 
 ```
-access.log ─► parser ─► OWASP rule engine ──────────────► alerts (SQLite)
-                              │        └─ no signature? ─► learned baseline (ML) ─┘
-                              └─ prompt-injection scan on attacker-controlled fields
+agent (on the web server) ─► /api/v1/ingest ─► parser ─► OWASP rule engine ─────────────► alerts (Postgres/SQLite)
+   or an uploaded access.log                         │      └─ no signature? ─► learned baseline ─┘   │
+                                                     └─ prompt-injection scan                          ▼
+                                                         live dashboard (SSE): signature alerts │ "Needs review"
 analyst clicks "Run triage":
   alert ─► retrieval query (trusted fields only)
         ─► hybrid retrieval: BM25 + dense (fastembed/Qdrant), Reciprocal Rank Fusion
@@ -21,6 +22,11 @@ analyst clicks "Run triage":
 Two detectors, two kinds of evidence: **signatures** recognise known attack shapes; the **learned baseline** knows
 what each parameter of *this* site normally looks like (characters, length, allowed values), learned from normal
 traffic only, and flags requests that don't fit, with the reason ("parameter 'qty': much longer than normal").
+
+Two queues, from the real-world test (signature rules were right 24 of 24 times; the learned baseline and the
+error-burst rule about half the time): signature alerts go to **Alerts**, baseline and error-burst alerts to
+**Needs review**, where an analyst confirms or dismisses them. New and updated alerts appear on the dashboard as
+they are detected (Server-Sent Events; if the stream drops, it refreshes every 15 seconds until it reconnects).
 
 The detectors decide **what** was detected. The LLM only explains and prioritises. That way, a manipulated or hallucinating model can't hide an attack.
 
@@ -277,6 +283,9 @@ curl https://your-threatlens/api/v1/ingest \
   discard (shown on the Sites page). `Content-Encoding: gzip` is accepted.
 - **Limits.** 1 MiB per request (8 MiB decompressed), 5,000 lines per batch, lines cut at 2,000 characters,
   120 batches per site per minute. Over a limit: 413 or 429. A missing, wrong or revoked key: 401.
+- **Live.** `GET /api/stream` (session cookie) sends `alert.created`, `alert.updated` and `site.seen` events for
+  the sites the user may see. Events are kept in memory, which is right for one instance; several instances
+  would need Postgres LISTEN/NOTIFY.
 - **One alert per attack.** A detection joins the open alert for the same site, rule and source IP (one alert for
   all IPs of a scanning campaign) if it starts within 30 minutes of that alert's last event: the count grows, the
   newest evidence is kept, severity only goes up, and an alert marked false positive is reopened if it fires
@@ -311,7 +320,7 @@ up to a minute.
 
 ```bash
 cd backend
-pytest -q                          # 218 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, API
+pytest -q                          # 254 tests: parser, rules, guards, RAG, providers, database, accounts, ingest, agent, live events, API
 
 # the same suite against Postgres (the database's tables are dropped: use a throwaway one)
 docker run -d --rm --name tl-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
