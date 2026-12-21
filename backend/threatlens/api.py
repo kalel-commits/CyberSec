@@ -403,7 +403,8 @@ def health():
 @app.post("/api/ingest")
 async def ingest(file: UploadFile, site_id: str | None = None, acc: Access = Depends(get_access)):
     site = _write_site(acc, site_id)
-    return _ingest_text(site.id, await _read_upload(file))
+    text = await _read_upload(file)
+    return await run_in_threadpool(_ingest_text, site.id, text)  # detection and the site lock: off the event loop
 
 
 @app.post("/api/ingest/sample")
@@ -486,13 +487,14 @@ def get_baseline(site_id: str | None = None, acc: Access = Depends(get_access)):
 async def learn_from_upload(file: UploadFile, site_id: str | None = None, acc: Access = Depends(get_access)):
     """Learn normal traffic from a log (attacks and error responses in it are left out)."""
     site = _write_site(acc, site_id)
-    return _learn_text(site.id, await _read_upload(file))
+    text = await _read_upload(file)
+    return await run_in_threadpool(_learn_text, site.id, text)
 
 
 @app.delete("/api/baseline")
 def reset_baseline(site_id: str | None = None, acc: Access = Depends(get_access)):
     site = _write_site(acc, site_id)
-    state["pipeline"].forget_baseline(site.id)
+    state["pipeline"].relearn(site.id)  # an agent site starts learning again; an upload makes it active
     return _baseline_info(site.id)
 
 

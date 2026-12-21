@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict
+from datetime import timedelta
 from typing import Literal
 
 from .auth.sites import Site, Sites
@@ -32,6 +33,7 @@ LEARN_DAYS = 7               # a new site learns for at least a week...
 LEARN_MIN_REQUESTS = 20_000  # ...and at least this many clean requests, before its baseline scores anything
 FLUSH_EVERY_S = 60           # learning state is written to the database at most this often per site
 WINDOW_SECONDS = 15 * 60
+NEAR = timedelta(minutes=5)  # correlation looks this far (in log time) around a batch's requests
 WINDOW_MAX_ROWS = 5000  # per site; the oldest go first
 MAX_EVIDENCE = 8
 
@@ -74,8 +76,11 @@ class Pipeline:
 
     def relearn(self, site_id: str) -> None:
         """Forget the site's baseline and learn it again from the agent's traffic."""
-        self.forget_baseline(site_id)
-        self.sites.set_baseline_state(site_id, "learning", None)
+        with self._lock(site_id):
+            self.baselines.delete(site_id)
+            self._baselines[site_id] = None
+            self._flushed_at.pop(site_id, None)
+            self.sites.set_baseline_state(site_id, "learning", None)
 
     # ---- batches --------------------------------------------------------------------------------
 
@@ -124,33 +129,49 @@ class Pipeline:
         window = self._window(site_id, fresh, now)
         if not fresh:
             return []
-        combined = [dataclasses.replace(ev, line_no=i) for i, ev in enumerate(window + fresh)]  # evidence order
         out = []
-        for alert in detect(combined, max_evidence=self.max_evidence):
-            if alert.rule_id not in CORRELATION_RULES:
-                continue
-            mine = [ev for ev in fresh if ev.ip == alert.src_ip and correlation_kind(ev) in _RULE_KINDS[alert.rule_id]]
-            if not mine:
-                continue  # nothing new from this attacker in this batch
-            first = to_epoch(alert.first_seen, now)
-            if self._has_open_alert(site_id, alert.rule_id, alert.src_ip, first):
+        for ip in dict.fromkeys(ev.ip for ev in fresh):
+            for rule_id, kinds in _RULE_KINDS.items():
+                mine = [ev for ev in fresh if ev.ip == ip and correlation_kind(ev) in kinds]
+                if not mine:
+                    continue  # nothing new from this attacker for this rule in this batch
+                alert = self._detect_near(rule_id, ip, kinds, window + fresh, mine)
+                if alert is None:
+                    continue
                 times = [ev.time for ev in mine if ev.time]
-                alert = alert.model_copy(update={
-                    "id": hashlib.sha1((f"{alert.rule_id}|{alert.src_ip}|" + "\n".join(ev.raw for ev in mine)).encode()).hexdigest()[:12],
-                    "count": len(mine),
-                    "evidence": [ev.raw for ev in mine][-self.max_evidence:],
-                    "statuses": sorted({ev.status for ev in mine}),
-                    "first_seen": min(times).isoformat() if times else None,
-                    "last_seen": max(times).isoformat() if times else None,
-                })
-            out.append(alert)
+                first = int(min(times).timestamp()) if times else int(now)
+                if self._has_open_alert(site_id, rule_id, ip, first):
+                    # the attack already has an alert: report only this batch's requests, so the merge
+                    # doesn't count the window again
+                    alert = alert.model_copy(update={
+                        "id": hashlib.sha1((f"{rule_id}|{ip}|" + "\n".join(ev.raw for ev in mine)).encode()).hexdigest()[:12],
+                        "count": len(mine),
+                        "evidence": [ev.raw for ev in mine][-self.max_evidence:],
+                        "statuses": sorted({ev.status for ev in mine}),
+                        "first_seen": min(times).isoformat() if times else None,
+                        "last_seen": max(times).isoformat() if times else None,
+                    })
+                out.append(alert)
         return out
 
+    def _detect_near(self, rule_id: str, ip: str, kinds: tuple, events: list[LogEvent],
+                     mine: list[LogEvent]) -> Alert | None:
+        """The rule's alert over this attacker's requests near (in log time) this batch's ones, or None.
+        Requests from long before or after - a replayed old log, a lone retry hours later - don't count."""
+        times = [ev.time for ev in mine if ev.time]
+        lo, hi = (min(times) - NEAR, max(times) + NEAR) if times else (None, None)
+        near = [ev for ev in events if ev.ip == ip and correlation_kind(ev) in kinds
+                and (lo is None or ev.time is None or lo <= ev.time <= hi)]
+        near = [dataclasses.replace(ev, line_no=i) for i, ev in enumerate(near)]  # evidence order
+        return next((a for a in detect(near, max_evidence=self.max_evidence) if a.rule_id == rule_id), None)
+
     def _has_open_alert(self, site_id: str, rule_id: str, ip: str, first_epoch: int) -> bool:
+        """Whether `upsert_merged` would merge a detection starting at `first_epoch` into an existing alert."""
         row = self.db.fetchone(
-            "SELECT last_seen_epoch FROM alerts WHERE site_id = ? AND rule_id = ? AND merge_ip = ? "
+            "SELECT first_seen_epoch, last_seen_epoch FROM alerts WHERE site_id = ? AND rule_id = ? AND merge_ip = ? "
             "ORDER BY last_seen_epoch DESC LIMIT 1", (site_id, rule_id, ip))
-        return row is not None and row[0] is not None and row[0] + MERGE_WINDOW_S >= first_epoch
+        return (row is not None and row[0] is not None and row[1] is not None
+                and row[0] - MERGE_WINDOW_S <= first_epoch <= row[1] + MERGE_WINDOW_S)
 
     def _window(self, site_id: str, fresh: list[LogEvent], now: float) -> list[LogEvent]:
         """Prune and read the site's window (before this batch), then append this batch's lines."""

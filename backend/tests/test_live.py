@@ -424,3 +424,66 @@ def test_sites_list_shows_learning_progress(agent, api):
     client.post("/api/auth/login", json={"username": "alice", "password": "alice-password-1"})
     [row] = [s for s in client.get("/api/sites").json() if s["id"] == site.id]
     assert row["baseline_state"] == "learning" and row["learned_requests"] == 12
+
+
+# ---- review fixes ---------------------------------------------------------------------------------
+
+def test_late_single_failed_login_does_not_open_bruteforce(pipeline, site):
+    now = T0.timestamp()
+    pipeline.process(site, [log("203.0.113.9", at=T0 + timedelta(seconds=i), **LOGIN_FAIL) for i in range(5)],
+                     "agent", now=now)
+    pipeline.process(site, [log("203.0.113.9", at=T0 + timedelta(minutes=40), **LOGIN_FAIL)], "agent", now=now + 60)
+    assert [a.count for a in pipeline.store.list([site.id])] == [5]
+
+
+def test_replayed_bruteforce_keeps_its_full_count(pipeline, site):
+    now = T0.timestamp()
+    pipeline.process(site, [log("203.0.113.9", at=T0 + timedelta(seconds=i), **LOGIN_FAIL) for i in range(5)],
+                     "agent", now=now)
+    old = T0 - timedelta(days=2)
+    pipeline.process(site, [log("203.0.113.9", at=old + timedelta(seconds=i), **LOGIN_FAIL) for i in range(3)],
+                     "agent", now=now + 10)
+    pipeline.process(site, [log("203.0.113.9", at=old + timedelta(seconds=10 + i), **LOGIN_FAIL) for i in range(3)],
+                     "agent", now=now + 20)
+    assert sorted(a.count for a in pipeline.store.list([site.id])) == [5, 6]
+
+
+def test_baseline_size_is_capped():
+    from threatlens.detect import baseline as bl
+    b = bl.Baseline()
+    for i in range(bl.MAX_PATHS + 50):
+        b.learn(f"/product/{i}?a=1")
+    for i in range(bl.MAX_PARAMS_PER_PATH + 50):
+        b.learn(f"/search?p{i}=1")
+    assert len(b.paths) == bl.MAX_PATHS and b.requests == bl.MAX_PATHS + 50 + bl.MAX_PARAMS_PER_PATH + 50
+    assert all(len(p) <= bl.MAX_PARAMS_PER_PATH for p in b.params.values())
+
+
+def test_upload_waiting_for_a_site_does_not_freeze_the_server(agent, api):
+    import threading
+    client, (site, _), _ = agent
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "admin", "password": "admin-password-123"})
+    lock = api.state["pipeline"]._lock(site.id)
+    lock.acquire()
+    try:
+        upload = threading.Thread(target=lambda: client.post(
+            f"/api/ingest?site_id={site.id}", files={"file": ("a.log", log("203.0.113.5", SQLI).encode())}), daemon=True)
+        upload.start()
+        upload.join(1.5)
+        health = threading.Thread(target=lambda: client.get("/api/health"), daemon=True)
+        health.start()
+        health.join(3)
+        assert not health.is_alive(), "the event loop is blocked"
+    finally:
+        lock.release()
+    upload.join(5)
+
+
+def test_reset_baseline_restarts_learning(agent, api):
+    client, (site, _), _ = agent
+    client.headers["X-Requested-With"] = "threatlens"
+    client.post("/api/auth/login", json={"username": "alice", "password": "alice-password-1"})
+    client.post(f"/api/baseline?site_id={site.id}", files={"file": ("n.log", "\n".join(normal(i) for i in range(30)).encode())})
+    r = client.delete(f"/api/baseline?site_id={site.id}")
+    assert r.status_code == 200 and r.json()["state"] == "learning"

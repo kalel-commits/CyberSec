@@ -22,6 +22,11 @@ MIN_OBSERVATIONS = 20   # a parameter seen fewer times is not judged: too little
 ENUM_MAX_VALUES = 10    # distinct values kept per parameter (informational; a new value alone is not flagged:
                         # on real logs it caught ~1% more CSIC attacks but raised false alarms, e.g. Apache ?C=S&O=A)
 LENGTH_FACTOR = 1.5     # longer than 1.5x the longest normal value (and > 8 chars) is anomalous
+# Size caps: live traffic (random paths, /product/<id> URLs) must not grow a baseline without limit. Paths and
+# parameters past a cap are simply not learned, which means not judged: never a false alarm.
+MAX_PATHS = 5000
+MAX_PARAMS_PER_PATH = 100
+MAX_PARAMS_TOTAL = 20000
 MAX_NAME = 40           # parameter names are attacker-controlled: shown truncated
 # A parameter the baseline hasn't seen is normal on real sites (share links, utm_*, fbclid, crawler sort links),
 # so it is flagged only when the NAME itself is malformed, e.g. "-d allow_url_include=On" (PHP-CGI, CVE-2012-1823).
@@ -66,15 +71,24 @@ class Baseline:
         self.params: dict[str, dict[str, ParamStats]] = {}
         self.requests = 0
         self.learned_at: str | None = None
+        self._param_count = 0
 
     # ---- learning -------------------------------------------------------------------------
     def learn(self, path_with_query: str, body: str = "") -> None:
         path, params = split_request(path_with_query, body)
         self.requests += 1
+        if path not in self.paths and len(self.paths) >= MAX_PATHS:
+            return
         self.paths[path] = self.paths.get(path, 0) + 1
         per_path = self.params.setdefault(path, {})
         for name, value in params:
-            per_path.setdefault(name, ParamStats()).add(value)
+            stats = per_path.get(name)
+            if stats is None:
+                if len(per_path) >= MAX_PARAMS_PER_PATH or self._param_count >= MAX_PARAMS_TOTAL:
+                    continue
+                stats = per_path[name] = ParamStats()
+                self._param_count += 1
+            stats.add(value)
         self.learned_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     # ---- checking -------------------------------------------------------------------------
@@ -130,6 +144,7 @@ class Baseline:
                 name: ParamStats(int(s["count"]), set(s["classes"]), int(s["max_len"]),
                                  set(s["values"]) if s["values"] is not None else None)
                 for name, s in ps.items()}
+        b._param_count = sum(len(ps) for ps in b.params.values())
         return b
 
     def save(self, path: Path) -> None:
