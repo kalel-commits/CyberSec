@@ -27,7 +27,8 @@ server you control (a VM or VPS) where you can read the log and run a process �
 Vercel or Squarespace. Try all of this on one laptop with the [demo kit](demo/README.md); connect a real server
 with the [deploy guide](docs/deploy.md).
 
-The rest of this section is the technical path.
+The rest of this section is the technical path. For the full design (diagrams, data model, trade-offs, scaling,
+interview notes), see [`docs/architecture.md`](docs/architecture.md).
 
 ```
 agent (on the web server) ─► /api/v1/ingest ─► parser ─► OWASP rule engine ─────────────► alerts (Postgres/SQLite)
